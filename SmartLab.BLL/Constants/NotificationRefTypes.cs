@@ -8,6 +8,9 @@ public static class NotificationRefTypes
     public const string BorrowExtension = "BorrowExtension";
     public const string Project = "Project";
 
+    /// <summary>A return slip (ref_id is the slip id): opens the slip page.</summary>
+    public const string ReturnSlip = "ReturnSlip";
+
     /// <summary>A project's final submission (ref_id is the project id): opens the final review screen.</summary>
     public const string FinalSubmission = "FinalSubmission";
     public const string Team = "Team";

@@ -418,8 +418,10 @@ public class BorrowNotifier : IBorrowNotifier
                     .ToList()))
             .FirstOrDefaultAsync(ct);
 
-    private async Task SendToStaffAsync(StaffMailInfo info, Guid roomId, Guid? skipUserId, string subject, string body)
+    private async Task SendToStaffAsync(
+        StaffMailInfo info, Guid roomId, Guid? skipUserId, string subject, string body, Guid? returnSlipId = null)
     {
+        var (refType, refId) = RefOf(info.BorrowRequestId, returnSlipId);
         var staff = await _uow.Repository<LabRoomStaff>().QueryNoTracking()
             .Where(s => s.RoomId == roomId && s.User.IsActive && s.UserId != skipUserId)
             .Select(s => new { s.UserId, s.User.Email })
@@ -427,7 +429,7 @@ public class BorrowNotifier : IBorrowNotifier
 
         foreach (var member in staff)
         {
-            await _notifications.SendAsync(member.UserId, subject, NotificationRefTypes.BorrowRequest, info.BorrowRequestId);
+            await _notifications.SendAsync(member.UserId, subject, refType, refId);
 
             try
             {
@@ -557,7 +559,7 @@ public class BorrowNotifier : IBorrowNotifier
             body += $"<p>Ghi chú: {Encode(slip.Note)}</p>";
         body += "<p>Hãy vào SmartLab để duyệt và chọn ngày hẹn, hoặc từ chối.</p>";
 
-        await SendToStaffAsync(info, info.RoomId, null, $"SmartLab - Phiếu trả {slip.SlipCode} chờ lab duyệt", body);
+        await SendToStaffAsync(info, info.RoomId, null, $"SmartLab - Phiếu trả {slip.SlipCode} chờ lab duyệt", body, returnSlipId);
     }
 
     public async Task ReturnSlipReviewedAsync(Guid returnSlipId, CancellationToken ct = default)
@@ -596,7 +598,7 @@ public class BorrowNotifier : IBorrowNotifier
             body += $"<p>Hạn trả vẫn là <b>{ToVietnamDate(info.DueDate)}</b>, bạn hãy tạo phiếu trả khác.</p>";
         }
 
-        await SendAsync(info, subject, body);
+        await SendAsync(info, subject, body, returnSlipId);
     }
 
     public async Task ReturnSlipRescheduledAsync(Guid returnSlipId, CancellationToken ct = default)
@@ -618,7 +620,7 @@ public class BorrowNotifier : IBorrowNotifier
         if (!string.IsNullOrWhiteSpace(slip.ReviewComment))
             body += $"<p>Ghi chú của lab: {Encode(slip.ReviewComment)}</p>";
 
-        await SendAsync(info, $"SmartLab - Phiếu trả {slip.SlipCode} đổi ngày hẹn", body);
+        await SendAsync(info, $"SmartLab - Phiếu trả {slip.SlipCode} đổi ngày hẹn", body, returnSlipId);
     }
 
     public async Task ReturnSlipCancelledAsync(Guid returnSlipId, CancellationToken ct = default)
@@ -636,7 +638,7 @@ public class BorrowNotifier : IBorrowNotifier
         if (slip.AppointmentDate != null)
             body += $"<p>Ngày đã hẹn: {DateText(slip.AppointmentDate)}</p>";
 
-        await SendToStaffAsync(info, info.RoomId, null, $"SmartLab - Phiếu trả {slip.SlipCode} đã bị hủy", body);
+        await SendToStaffAsync(info, info.RoomId, null, $"SmartLab - Phiếu trả {slip.SlipCode} đã bị hủy", body, returnSlipId);
     }
 
     public async Task<bool> ReturnSlipNeededAsync(Guid borrowRequestId, int daysLeft, CancellationToken ct = default)
@@ -685,7 +687,7 @@ public class BorrowNotifier : IBorrowNotifier
         if (!string.IsNullOrWhiteSpace(slip.ReviewComment))
             body += $"<p>Ghi chú của lab: {Encode(slip.ReviewComment)}</p>";
 
-        await SendAsync(info, $"SmartLab - Ngày mai mang đồ trả theo phiếu {slip.SlipCode}", body);
+        await SendAsync(info, $"SmartLab - Ngày mai mang đồ trả theo phiếu {slip.SlipCode}", body, returnSlipId);
     }
 
     private sealed record SlipLine(
@@ -846,9 +848,19 @@ public class BorrowNotifier : IBorrowNotifier
                 r.Project != null ? r.Project.Title : null, r.RejectReason, r.BorrowDate, r.DueDate))
             .FirstOrDefaultAsync(ct);
 
-    private async Task SendAsync(MailInfo info, string subject, string body)
+    /// <summary>A notice about a return slip opens that slip; any other opens the borrow request.</summary>
+    private static (string RefType, Guid RefId) RefOf(Guid borrowRequestId, Guid? returnSlipId)
     {
-        await _notifications.SendAsync(info.UserId, subject, NotificationRefTypes.BorrowRequest, info.BorrowRequestId);
+        if (returnSlipId != null)
+            return (NotificationRefTypes.ReturnSlip, returnSlipId.Value);
+
+        return (NotificationRefTypes.BorrowRequest, borrowRequestId);
+    }
+
+    private async Task SendAsync(MailInfo info, string subject, string body, Guid? returnSlipId = null)
+    {
+        var (refType, refId) = RefOf(info.BorrowRequestId, returnSlipId);
+        await _notifications.SendAsync(info.UserId, subject, refType, refId);
 
         try
         {
