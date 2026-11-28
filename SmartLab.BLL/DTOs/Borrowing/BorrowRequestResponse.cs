@@ -25,6 +25,9 @@ public class BorrowRequestResponse
 
     public string? TeamName { get; set; }
 
+    /// <summary>A "Mượn thêm" request of the project, not its first one.</summary>
+    public bool IsSupplementary { get; set; }
+
     /// <summary>The pickup lab: where the student picks up and returns.</summary>
     public Guid RoomId { get; set; }
 

@@ -764,7 +764,7 @@ public class ProjectService : IProjectService
         if (lecturerId == null)
             throw new BadRequestException("Lớp chưa có giảng viên phụ trách nên chưa gửi duyệt được");
 
-        var purpose = $"Mượn bổ sung cho project: {project.Title}. Lý do: {request.Reason.Trim()}";
+        var purpose = $"{BorrowPurposes.SupplementaryPrefix} {project.Title}. Lý do: {request.Reason.Trim()}";
 
         var borrowRequests = new List<BorrowRequest>();
         var attempt = 1;

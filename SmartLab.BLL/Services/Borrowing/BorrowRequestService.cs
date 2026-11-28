@@ -162,6 +162,7 @@ public class BorrowRequestService : IBorrowRequestService
                        ReturnedAt = r.ReturnedAt,
                        ItemCount = r.BorrowItems.Select(i => i.ComponentId).Distinct().Count(),
                        Purpose = r.Purpose,
+                       IsSupplementary = r.Purpose != null && r.Purpose.StartsWith(BorrowPurposes.SupplementaryPrefix),
                        RejectReason = r.RejectReason,
                        Items = r.BorrowItems
                            .OrderBy(i => i.Component.ComponentCode).ThenBy(i => i.BorrowItemId)
@@ -1429,6 +1430,7 @@ public class BorrowRequestService : IBorrowRequestService
                 ProjectId = r.ProjectId,
                 ProjectTitle = r.Project != null ? r.Project.Title : null,
                 TeamName = r.Project != null && r.Project.Team != null ? r.Project.Team.TeamName : null,
+                IsSupplementary = r.Purpose != null && r.Purpose.StartsWith(BorrowPurposes.SupplementaryPrefix),
                 RoomId = r.RoomId,
                 RoomCode = r.Room.RoomCode,
                 RoomName = r.Room.RoomName,
