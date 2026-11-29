@@ -22,5 +22,10 @@ public class UpdateUserRequestValidator : AbstractValidator<UpdateUserRequest>
             .MaximumLength(15).WithMessage("Số điện thoại tối đa 15 ký tự")
             .Matches(@"^\+?[0-9]{8,14}$").WithMessage("Số điện thoại không hợp lệ")
             .When(x => !string.IsNullOrWhiteSpace(x.PhoneNumber));
+
+        RuleFor(x => x.StudentCode)
+            .MaximumLength(20).WithMessage("Mã sinh viên tối đa 20 ký tự")
+            .Matches(@"^[A-Za-z0-9]+$").WithMessage("Mã sinh viên chỉ gồm chữ và số")
+            .When(x => !string.IsNullOrWhiteSpace(x.StudentCode));
     }
 }

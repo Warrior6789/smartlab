@@ -153,22 +153,39 @@ public class UserService : IUserService
         Guid userId, UpdateUserRequest request, CancellationToken ct = default)
     {
         var users = _uow.Repository<User>();
-        var user = await users.Query().FirstOrDefaultAsync(u => u.UserId == userId, ct)
+        var user = await users.Query()
+                       .Include(u => u.StudentProfile)
+                       .FirstOrDefaultAsync(u => u.UserId == userId, ct)
                    ?? throw new NotFoundException("Không tìm thấy người dùng");
 
         var email = request.Email.Trim().ToLowerInvariant();
         if (await users.QueryNoTracking().AnyAsync(u => u.UserId != userId && u.Email.ToLower() == email, ct))
             throw new ConflictException("Email đã được sử dụng");
 
-        var oldValue = new { user.FullName, user.Email, user.PhoneNumber };
+        string? studentCode = null;
+        if (!string.IsNullOrWhiteSpace(request.StudentCode))
+        {
+            if (user.StudentProfile is null)
+                throw new BadRequestException("Tài khoản này không phải sinh viên nên không có mã sinh viên");
+            studentCode = request.StudentCode.Trim().ToUpperInvariant();
+            var codeTaken = await _uow.Repository<StudentProfile>().QueryNoTracking()
+                .AnyAsync(p => p.UserId != userId && p.StudentCode.ToUpper() == studentCode, ct);
+            if (codeTaken)
+                throw new ConflictException($"Mã sinh viên {studentCode} đã thuộc tài khoản khác");
+        }
+
+        var now = DateTime.UtcNow;
+        var oldValue = new { user.FullName, user.Email, user.PhoneNumber, StudentCode = user.StudentProfile?.StudentCode };
 
         user.FullName = request.FullName.Trim();
         user.Email = email;
         user.PhoneNumber = string.IsNullOrWhiteSpace(request.PhoneNumber) ? null : request.PhoneNumber.Trim();
-        user.UpdatedAt = DateTime.UtcNow;
+        user.UpdatedAt = now;
+        if (studentCode is not null && user.StudentProfile!.StudentCode != studentCode)
+            user.StudentProfile.StudentCode = studentCode;
 
         await _auditLogger.AddAsync(AuditActions.UpdateUser, nameof(User), user.UserId.ToString(),
-            oldValue, new { user.FullName, user.Email, user.PhoneNumber }, ct: ct);
+            oldValue, new { user.FullName, user.Email, user.PhoneNumber, StudentCode = user.StudentProfile?.StudentCode }, ct: ct);
 
         try
         {
@@ -176,7 +193,7 @@ public class UserService : IUserService
         }
         catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
         {
-            throw new ConflictException("Email đã được sử dụng");
+            throw new ConflictException("Email hoặc mã sinh viên đã được sử dụng");
         }
 
         await _changes.AccountChangedAsync(userId);
@@ -229,7 +246,8 @@ public class UserService : IUserService
             var keyword = query.Search.Trim().ToLower();
             users = users.Where(u => u.Username.ToLower().Contains(keyword)
                                   || u.Email.ToLower().Contains(keyword)
-                                  || u.FullName.ToLower().Contains(keyword));
+                                  || u.FullName.ToLower().Contains(keyword)
+                                  || (u.StudentProfile != null && u.StudentProfile.StudentCode.ToLower().Contains(keyword)));
         }
 
         if (!string.IsNullOrWhiteSpace(query.Role))
@@ -251,6 +269,7 @@ public class UserService : IUserService
                 FullName = u.FullName,
                 AvatarUrl = u.AvatarUrl,
                 IsActive = u.IsActive,
+                StudentCode = u.StudentProfile != null ? u.StudentProfile.StudentCode : null,
                 ActivationPending = !u.IsActive && u.VerificationCodes.Any(c => c.Purpose == VerificationPurposes.EmailVerification && c.UsedAt == null),
                 LastLoginAt = u.LastLoginAt,
                 CreatedAt = u.CreatedAt,

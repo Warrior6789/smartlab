@@ -9,6 +9,9 @@ public class UserItemResponse
     public string? AvatarUrl { get; set; }
     public bool IsActive { get; set; }
 
+    /// <summary>Student code (MSSV); null for accounts without a student profile.</summary>
+    public string? StudentCode { get; set; }
+
     /// <summary>Not active because the owner has not opened the activation link yet (not locked).</summary>
     public bool ActivationPending { get; set; }
 
