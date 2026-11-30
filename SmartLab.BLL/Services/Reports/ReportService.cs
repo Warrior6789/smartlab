@@ -35,7 +35,7 @@ public class ReportService : IReportService
         if (status == StockStatusFilters.Stocked)
             summary = summary.Where(s => s.IsStocked);
         else if (status == StockStatusFilters.OutOfStock)
-            summary = summary.Where(s => s.IsStocked && s.Available == 0);
+            summary = summary.Where(s => s.Available == 0);
         else if (status == StockStatusFilters.LowStock)
             summary = summary.Where(s => s.IsLowStock);
 
@@ -604,11 +604,11 @@ public class ReportService : IReportService
             if (!scope.SeesAll)
                 rooms = scope.RoomIds;
 
-            dashboard.TotalComponents = await _uow.Repository<Component>().QueryNoTracking().CountAsync(c => c.IsActive, ct);
             var summary = StockSummary(new StockSummaryQueryParams(), rooms);
+            dashboard.TotalComponents = await summary.CountAsync(ct);
             dashboard.LowStockCount = await summary.CountAsync(s => s.IsLowStock, ct);
             dashboard.StockedComponents = await summary.CountAsync(s => s.IsStocked, ct);
-            dashboard.OutOfStockCount = await summary.CountAsync(s => s.IsStocked && s.Available == 0, ct);
+            dashboard.OutOfStockCount = await summary.CountAsync(s => s.Available == 0, ct);
             dashboard.BelowMinStockCount = await summary.CountAsync(s => s.IsLowStock && s.Available > 0, ct);
         }
 
@@ -706,6 +706,10 @@ public class ReportService : IReportService
         {
             items = items.Where(i => rooms.Contains(i.Cabinet.RoomId));
             stocks = stocks.Where(s => rooms.Contains(s.Cabinet.RoomId));
+            // Include configured components with no stock yet, but not unrelated labs' catalog entries.
+            components = components.Where(c => c.LabRoomComponents.Any(l => rooms.Contains(l.RoomId))
+                                                || items.Any(i => i.ComponentId == c.ComponentId)
+                                                || stocks.Any(s => s.ComponentId == c.ComponentId));
         }
 
         if (query.CategoryId.HasValue)

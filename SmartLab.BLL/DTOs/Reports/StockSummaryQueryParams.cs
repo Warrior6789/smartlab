@@ -13,6 +13,6 @@ public class StockSummaryQueryParams
     /// <summary>Matches component code or name.</summary>
     public string? Search { get; set; }
 
-    /// <summary>Stocked (ever kept here), OutOfStock (ever kept here, none available) or LowStock; empty = every component.</summary>
+    /// <summary>Stocked (ever kept here), OutOfStock (none available, including not stocked yet) or LowStock; empty = every component in scope.</summary>
     public string? Status { get; set; }
 }

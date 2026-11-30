@@ -3,7 +3,7 @@ namespace SmartLab.BLL.DTOs.Reports;
 /// <summary>Home page tiles; a tile is null when the current user's role does not see it.</summary>
 public class DashboardResponse
 {
-    /// <summary>Active components (Admin, InventoryManager, LabStaff).</summary>
+    /// <summary>Active components in the report scope (Admin, InventoryManager, LabStaff).</summary>
     public int? TotalComponents { get; set; }
 
     /// <summary>Active components that are or were kept in the labs the user sees (Admin, InventoryManager, LabStaff).</summary>
@@ -12,7 +12,7 @@ public class DashboardResponse
     /// <summary>Components below MinStock in the labs the user sees (Admin, InventoryManager, LabStaff).</summary>
     public int? LowStockCount { get; set; }
 
-    /// <summary>Components kept in those labs with nothing available in the labs the user sees (Admin, InventoryManager, LabStaff).</summary>
+    /// <summary>Active components with nothing available, including those not stocked yet, within the user's lab scope.</summary>
     public int? OutOfStockCount { get; set; }
 
     /// <summary>Components below MinStock that still have some available (Admin, InventoryManager, LabStaff).</summary>
