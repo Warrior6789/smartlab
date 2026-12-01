@@ -8,6 +8,7 @@ using SmartLab.BLL.DTOs.Borrowing;
 using SmartLab.BLL.DTOs.IssueReports;
 using SmartLab.BLL.External.CurrentUser;
 using SmartLab.BLL.External.Storage;
+using SmartLab.BLL.Interfaces.AuditLogs;
 using SmartLab.BLL.Interfaces.Borrowing;
 using SmartLab.BLL.Interfaces.IssueReports;
 using SmartLab.BLL.Mappings.IssueReports;
@@ -34,6 +35,7 @@ public class IssueReportService : IIssueReportService
     private readonly ICurrentUserService _currentUser;
     private readonly IFileStorage _fileStorage;
     private readonly IBorrowRequestService _borrowRequests;
+    private readonly IAuditLogger _auditLogger;
     private readonly ILogger<IssueReportService> _logger;
 
     public IssueReportService(
@@ -41,12 +43,14 @@ public class IssueReportService : IIssueReportService
         ICurrentUserService currentUser,
         IFileStorage fileStorage,
         IBorrowRequestService borrowRequests,
+        IAuditLogger auditLogger,
         ILogger<IssueReportService> logger)
     {
         _uow = uow;
         _currentUser = currentUser;
         _fileStorage = fileStorage;
         _borrowRequests = borrowRequests;
+        _auditLogger = auditLogger;
         _logger = logger;
     }
 
@@ -282,6 +286,12 @@ public class IssueReportService : IIssueReportService
                     now,
                     ct);
             }
+
+            var issueAction = result == IssueReportStatuses.Confirmed
+                ? AuditActions.ConfirmIssueReport
+                : AuditActions.RejectIssueReport;
+            await _auditLogger.AddAsync(issueAction, nameof(IssueReport), issueReportId.ToString(),
+                newValue: new { report.IssueType, Result = result, Note = request.Note?.Trim() }, ct: ct);
 
             await _uow.SaveChangesAsync(ct);
             await transaction.CommitAsync(ct);

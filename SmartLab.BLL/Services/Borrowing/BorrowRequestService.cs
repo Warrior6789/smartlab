@@ -10,6 +10,7 @@ using SmartLab.BLL.DTOs.IssueReports;
 using SmartLab.BLL.External.Ai;
 using SmartLab.BLL.External.CurrentUser;
 using SmartLab.BLL.External.Storage;
+using SmartLab.BLL.Interfaces.AuditLogs;
 using SmartLab.BLL.Interfaces.Borrowing;
 using SmartLab.BLL.Interfaces.IssueReports;
 using SmartLab.BLL.Interfaces.Notifications;
@@ -43,12 +44,14 @@ public class BorrowRequestService : IBorrowRequestService
     private readonly IBorrowNotifier _notifier;
     private readonly IIssueReportBorrowingIntegration _issueReports;
     private readonly IChangeBroadcaster _changes;
+    private readonly IAuditLogger _auditLogger;
     private readonly ILogger<BorrowRequestService> _logger;
 
     public BorrowRequestService(
         IUnitOfWork uow, ICurrentUserService currentUser, IFileStorage fileStorage,
         IStudentCardChecker cardChecker, IBorrowNotifier notifier,
-        IIssueReportBorrowingIntegration issueReports, IChangeBroadcaster changes, ILogger<BorrowRequestService> logger)
+        IIssueReportBorrowingIntegration issueReports, IChangeBroadcaster changes,
+        IAuditLogger auditLogger, ILogger<BorrowRequestService> logger)
     {
         _uow = uow;
         _currentUser = currentUser;
@@ -57,6 +60,7 @@ public class BorrowRequestService : IBorrowRequestService
         _notifier = notifier;
         _issueReports = issueReports;
         _changes = changes;
+        _auditLogger = auditLogger;
         _logger = logger;
     }
 
@@ -510,6 +514,10 @@ public class BorrowRequestService : IBorrowRequestService
             .Where(r => r.BorrowRequestId == borrowRequestId)
             .ExecuteUpdateAsync(s => s.SetProperty(r => r.Status, BorrowRequestStatuses.Borrowing), ct);
 
+        await _auditLogger.AddAsync(AuditActions.IssueBorrow, nameof(BorrowRequest), borrowRequestId.ToString(),
+            newValue: new { header.RequestCode, OverrideReason = request.OverrideReason?.Trim() }, ct: ct);
+        await _uow.SaveChangesAsync(ct);
+
         await tx.CommitAsync(ct);
 
         await RemoveUnusedIssuePhotosAsync(borrowRequestId, request.PhotoId, ct);
@@ -748,6 +756,10 @@ public class BorrowRequestService : IBorrowRequestService
         await SaveStockChangesAsync(ct);
         await CompleteSlipsAsync(s => s.ReturnSlipId == request.ReturnSlipId, userId, now, ct);
         await CloseWhenAllBackAsync(borrowRequestId, now, ct);
+
+        await _auditLogger.AddAsync(AuditActions.ReturnBorrow, nameof(BorrowRequest), borrowRequestId.ToString(),
+            newValue: new { LineCount = lineIds.Count }, ct: ct);
+        await _uow.SaveChangesAsync(ct);
 
         await tx.CommitAsync(ct);
 
@@ -1030,6 +1042,10 @@ public class BorrowRequestService : IBorrowRequestService
                 .SetProperty(r => r.Status, BorrowRequestStatuses.Ready)
                 .SetProperty(r => r.BorrowDate, pickupDate), ct);
 
+        await _auditLogger.AddAsync(AuditActions.LabAcceptBorrow, nameof(BorrowRequest), borrowRequestId.ToString(),
+            newValue: new { header.RequestCode, PickupDate = pickupDate }, ct: ct);
+        await _uow.SaveChangesAsync(ct);
+
         await tx.CommitAsync(ct);
 
         await _notifier.ReadyAsync(borrowRequestId, ct);
@@ -1152,6 +1168,10 @@ public class BorrowRequestService : IBorrowRequestService
                 }
             }
         }
+
+        await _auditLogger.AddAsync(AuditActions.CancelBorrow, nameof(BorrowRequest), borrowRequestId.ToString(),
+            newValue: new { Reason = reason, ByBorrower = byBorrower }, ct: ct);
+        await _uow.SaveChangesAsync(ct);
 
         await tx.CommitAsync(ct);
 

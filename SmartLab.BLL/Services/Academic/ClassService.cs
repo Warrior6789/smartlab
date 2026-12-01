@@ -6,6 +6,7 @@ using SmartLab.BLL.Constants;
 using SmartLab.BLL.DTOs.ClassSetupDTO;
 using SmartLab.BLL.External.CurrentUser;
 using SmartLab.BLL.Interfaces.Academic;
+using SmartLab.BLL.Interfaces.AuditLogs;
 using SmartLab.BLL.Interfaces.Borrowing;
 using SmartLab.BLL.Mappings.Academic;
 using SmartLab.DAL.Entities;
@@ -19,14 +20,17 @@ public class ClassService : IClassService
     private readonly ICurrentUserService _currentUser;
     private readonly IBorrowNotifier _borrowNotifier;
     private readonly INotificationSender _notifications;
+    private readonly IAuditLogger _auditLogger;
 
     public ClassService(
-        IUnitOfWork uow, ICurrentUserService currentUser, IBorrowNotifier borrowNotifier, INotificationSender notifications)
+        IUnitOfWork uow, ICurrentUserService currentUser, IBorrowNotifier borrowNotifier, INotificationSender notifications,
+        IAuditLogger auditLogger)
     {
         _uow = uow;
         _currentUser = currentUser;
         _borrowNotifier = borrowNotifier;
         _notifications = notifications;
+        _auditLogger = auditLogger;
     }
 
     // Query helper — luôn include đủ để mapping
@@ -101,6 +105,8 @@ public class ClassService : IClassService
         };
 
         await _uow.Repository<Class>().AddAsync(entity, ct);
+        await _auditLogger.AddAsync(AuditActions.CreateClass, nameof(Class), entity.ClassId.ToString(),
+            newValue: new { entity.ClassCode, CourseCode = courseCode, SemesterCode = semesterCode, entity.MaxStudents }, ct: ct);
         // Lỗi 8: bắt race condition unique violation
         try
         {
@@ -256,12 +262,17 @@ public class ClassService : IClassService
         if (request.MaxStudents != entity.MaxStudents)
             await ClassSizeRules.EnsureWithinLimitAsync(_uow, request.MaxStudents, ct);
 
+        var oldValue = new { entity.ClassCode, entity.MaxStudents, entity.InstructorId };
         entity.ClassCode = request.ClassCode.Trim();
         entity.CourseId = request.CourseId;          // Lỗi 9a: bổ sung dòng bị thiếu
         entity.MaxStudents = request.MaxStudents;
         var previousInstructorId = entity.InstructorId;
         if (request.InstructorId.HasValue)
             entity.InstructorId = request.InstructorId;
+
+        await _auditLogger.AddAsync(AuditActions.UpdateClass, nameof(Class), entity.ClassId.ToString(),
+            oldValue: oldValue,
+            newValue: new { entity.ClassCode, entity.MaxStudents, entity.InstructorId }, ct: ct);
 
         var movedRequestIds = new List<Guid>();
         await using (var tx = await _uow.BeginTransactionAsync(ct))

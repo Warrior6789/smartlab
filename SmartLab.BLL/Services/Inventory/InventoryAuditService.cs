@@ -5,6 +5,7 @@ using SmartLab.BLL.Common.Exceptions;
 using SmartLab.BLL.Constants;
 using SmartLab.BLL.DTOs.Inventory;
 using SmartLab.BLL.External.CurrentUser;
+using SmartLab.BLL.Interfaces.AuditLogs;
 using SmartLab.BLL.Interfaces.Inventory;
 using SmartLab.BLL.Interfaces.Notifications;
 using SmartLab.BLL.Mappings.Inventory;
@@ -26,12 +27,15 @@ public class InventoryAuditService : IInventoryAuditService
     private readonly IUnitOfWork _uow;
     private readonly ICurrentUserService _currentUser;
     private readonly INotificationSender _notifications;
+    private readonly IAuditLogger _auditLogger;
 
-    public InventoryAuditService(IUnitOfWork uow, ICurrentUserService currentUser, INotificationSender notifications)
+    public InventoryAuditService(
+        IUnitOfWork uow, ICurrentUserService currentUser, INotificationSender notifications, IAuditLogger auditLogger)
     {
         _uow = uow;
         _currentUser = currentUser;
         _notifications = notifications;
+        _auditLogger = auditLogger;
     }
 
     private bool IsApprover => _currentUser.HasPermission(PermissionCodes.InventoryAuditApprove);
@@ -376,6 +380,8 @@ public class InventoryAuditService : IInventoryAuditService
             }
         }
 
+        await _auditLogger.AddAsync(AuditActions.SubmitAudit, nameof(InventoryAudit), auditId.ToString(),
+            newValue: new { Note = string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim() }, ct: ct);
         await _uow.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
 
@@ -414,6 +420,8 @@ public class InventoryAuditService : IInventoryAuditService
 
         await ApplyConsumableCountsAsync(auditId, audit.CabinetId, userId, now, ct);
         await MarkMissingItemsLostAsync(auditId, audit.CabinetId, userId, now, ct);
+        await _auditLogger.AddAsync(AuditActions.ApproveAudit, nameof(InventoryAudit), auditId.ToString(),
+            newValue: new { Note = string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim() }, ct: ct);
 
         try
         {
@@ -474,6 +482,8 @@ public class InventoryAuditService : IInventoryAuditService
             .Where(e => e.AuditId == auditId)
             .ExecuteDeleteAsync(ct);
 
+        await _auditLogger.AddAsync(AuditActions.RecountAudit, nameof(InventoryAudit), auditId.ToString(),
+            newValue: new { Reason = request.Reason.Trim() }, ct: ct);
         await _uow.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
 

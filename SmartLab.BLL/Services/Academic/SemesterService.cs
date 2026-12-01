@@ -1,8 +1,10 @@
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using SmartLab.BLL.Common.Exceptions;
+using SmartLab.BLL.Constants;
 using SmartLab.BLL.DTOs.ClassSetupDTO;
 using SmartLab.BLL.Interfaces.Academic;
+using SmartLab.BLL.Interfaces.AuditLogs;
 using SmartLab.BLL.Mappings.Academic;
 using SmartLab.DAL.Entities;
 using SmartLab.DAL.UnitOfWork;
@@ -12,8 +14,13 @@ namespace SmartLab.BLL.Services.Academic;
 public class SemesterService : ISemesterService
 {
     private readonly IUnitOfWork _uow;
+    private readonly IAuditLogger _auditLogger;
 
-    public SemesterService(IUnitOfWork uow) => _uow = uow;
+    public SemesterService(IUnitOfWork uow, IAuditLogger auditLogger)
+    {
+        _uow = uow;
+        _auditLogger = auditLogger;
+    }
 
     private static DateOnly TodayInVietnam() => DateOnly.FromDateTime(DateTime.UtcNow.AddHours(7));
 
@@ -88,6 +95,8 @@ public class SemesterService : ISemesterService
         };
 
         await _uow.Repository<Semester>().AddAsync(semester, ct);
+        await _auditLogger.AddAsync(AuditActions.CreateSemester, nameof(Semester), semester.SemesterId.ToString(),
+            newValue: new { semester.SemesterCode, semester.StartDate, semester.EndDate }, ct: ct);
         // Lỗi 8: bắt race condition unique violation
         try
         {
@@ -128,12 +137,16 @@ public class SemesterService : ISemesterService
         if (request.EndDate != semester.EndDate && request.EndDate < today)
             throw new BadRequestException("Ngày kết thúc mới không được ở quá khứ.");
 
+        var oldValue = new { semester.StartDate, semester.EndDate, semester.IsActive };
         semester.Term = TermFor(request.StartDate);
         semester.Year = request.StartDate.Year;
         semester.StartDate = request.StartDate;
         semester.EndDate = request.EndDate;
         semester.IsActive = request.IsActive;
 
+        await _auditLogger.AddAsync(AuditActions.UpdateSemester, nameof(Semester), semester.SemesterId.ToString(),
+            oldValue: oldValue,
+            newValue: new { semester.SemesterCode, semester.StartDate, semester.EndDate, semester.IsActive }, ct: ct);
         await _uow.SaveChangesAsync(ct);
         return ClassSetupMappings.ToResponse(semester);
     }

@@ -14,6 +14,7 @@ using SmartLab.BLL.DTOs.ClassSetupDTO;
 using SmartLab.BLL.External.CurrentUser;
 using SmartLab.BLL.External.Security;
 using SmartLab.BLL.Interfaces.Academic;
+using SmartLab.BLL.Interfaces.AuditLogs;
 using SmartLab.BLL.Interfaces.Borrowing;
 using SmartLab.BLL.Interfaces.Identity;
 using SmartLab.DAL.Entities;
@@ -29,10 +30,11 @@ public class ClassRosterService : IClassRosterService
     private readonly ICurrentUserService _currentUser;
     private readonly IBorrowNotifier _borrowNotifier;
     private readonly INotificationSender _notifications;
+    private readonly IAuditLogger _auditLogger;
 
     public ClassRosterService(
         IUnitOfWork uow, IPasswordHasher passwordHasher, IAccountActivationService activation, ICurrentUserService currentUser,
-        IBorrowNotifier borrowNotifier, INotificationSender notifications)
+        IBorrowNotifier borrowNotifier, INotificationSender notifications, IAuditLogger auditLogger)
     {
         _uow = uow;
         _passwordHasher = passwordHasher;
@@ -40,6 +42,7 @@ public class ClassRosterService : IClassRosterService
         _currentUser = currentUser;
         _borrowNotifier = borrowNotifier;
         _notifications = notifications;
+        _auditLogger = auditLogger;
     }
 
     private sealed record RosterRow(string StudentCode, string FullName, string Email, string? Major, string? Cohort);
@@ -177,6 +180,8 @@ public class ClassRosterService : IClassRosterService
         if (alreadyInClass > 0 && alreadyInClass == result.TotalRows)
             throw new ConflictException($"Danh sách này đã được nhập rồi, cả {alreadyInClass} sinh viên đều đã có trong lớp");
 
+        await _auditLogger.AddAsync(AuditActions.ImportRoster, nameof(Class), classId.ToString(),
+            newValue: new { classEntity.ClassCode, result.EnrolledStudents, result.CreatedUsers, result.SkippedRows }, ct: ct);
         await _uow.SaveChangesAsync(ct);
 
         foreach (var (line, user) in enrolled)

@@ -5,6 +5,7 @@ using SmartLab.BLL.Constants;
 using SmartLab.BLL.DTOs.Academic;
 using SmartLab.BLL.External.CurrentUser;
 using SmartLab.BLL.Interfaces.Academic;
+using SmartLab.BLL.Interfaces.AuditLogs;
 using SmartLab.BLL.Interfaces.Borrowing;
 using SmartLab.BLL.Interfaces.Notifications;
 using SmartLab.BLL.Services.Borrowing;
@@ -31,10 +32,11 @@ public class ProjectReviewService : IProjectReviewService
     private readonly IBorrowNotifier _notifier;
     private readonly IProjectNotifier _projectNotifier;
     private readonly IChangeBroadcaster _changes;
+    private readonly IAuditLogger _auditLogger;
 
     public ProjectReviewService(
         IUnitOfWork uow, ICurrentUserService currentUser, IProjectService projectService, IBorrowNotifier notifier,
-        IProjectNotifier projectNotifier, IChangeBroadcaster changes)
+        IProjectNotifier projectNotifier, IChangeBroadcaster changes, IAuditLogger auditLogger)
     {
         _uow = uow;
         _currentUser = currentUser;
@@ -42,6 +44,7 @@ public class ProjectReviewService : IProjectReviewService
         _notifier = notifier;
         _projectNotifier = projectNotifier;
         _changes = changes;
+        _auditLogger = auditLogger;
     }
 
     /// <summary>
@@ -226,6 +229,10 @@ public class ProjectReviewService : IProjectReviewService
         if (!isSupplementary)
             projectDecided = await FinishProjectReviewAsync(projectId, userId, Shorten(comment, ReviewCommentMaxLength), now, ct);
 
+        await _auditLogger.AddAsync(AuditActions.ApproveProject, nameof(Project), projectId.ToString(),
+            newValue: new { IsSupplementary = isSupplementary, Comment = comment, Adjustments = request.Adjustments.Count }, ct: ct);
+        await _uow.SaveChangesAsync(ct);
+
         await tx.CommitAsync(ct);
 
         foreach (var step in finished)
@@ -268,6 +275,10 @@ public class ProjectReviewService : IProjectReviewService
         var projectDecided = false;
         if (!steps[0].IsSupplementary)
             projectDecided = await FinishProjectReviewAsync(projectId, userId, reason, now, ct);
+
+        await _auditLogger.AddAsync(AuditActions.RejectProject, nameof(Project), projectId.ToString(),
+            newValue: new { IsSupplementary = steps[0].IsSupplementary, Reason = reason }, ct: ct);
+        await _uow.SaveChangesAsync(ct);
 
         await tx.CommitAsync(ct);
 
@@ -396,6 +407,11 @@ public class ProjectReviewService : IProjectReviewService
             throw new ForbiddenException("Chỉ giảng viên của lớp được duyệt project này");
 
         await ReviewProjectAsync(projectId, status, userId, comment, now, ct);
+
+        var action = status == ProjectStatuses.Approved ? AuditActions.ApproveProject : AuditActions.RejectProject;
+        await _auditLogger.AddAsync(action, nameof(Project), projectId.ToString(),
+            newValue: new { Comment = comment, WithoutBorrow = true }, ct: ct);
+        await _uow.SaveChangesAsync(ct);
 
         await _projectNotifier.ReviewedAsync(projectId, ct);
         await _changes.ProjectChangedAsync(projectId);

@@ -9,6 +9,7 @@ using Microsoft.Extensions.Logging;
 using SmartLab.BLL.External.CurrentUser;
 using SmartLab.BLL.External.Storage;
 using SmartLab.BLL.Interfaces.Academic;
+using SmartLab.BLL.Interfaces.AuditLogs;
 using SmartLab.BLL.Interfaces.Borrowing;
 using SmartLab.BLL.Interfaces.Notifications;
 using SmartLab.BLL.Services.Borrowing;
@@ -40,11 +41,12 @@ public class ProjectService : IProjectService
     private readonly IProjectNotifier _projectNotifier;
     private readonly IChangeBroadcaster _changes;
     private readonly IFileStorage _fileStorage;
+    private readonly IAuditLogger _auditLogger;
     private readonly ILogger<ProjectService> _logger;
 
     public ProjectService(
         IUnitOfWork uow, ICurrentUserService currentUser, IBorrowNotifier notifier, IProjectNotifier projectNotifier,
-        IChangeBroadcaster changes, IFileStorage fileStorage, ILogger<ProjectService> logger)
+        IChangeBroadcaster changes, IFileStorage fileStorage, IAuditLogger auditLogger, ILogger<ProjectService> logger)
     {
         _uow = uow;
         _currentUser = currentUser;
@@ -52,6 +54,7 @@ public class ProjectService : IProjectService
         _projectNotifier = projectNotifier;
         _changes = changes;
         _fileStorage = fileStorage;
+        _auditLogger = auditLogger;
         _logger = logger;
     }
 
@@ -1032,6 +1035,13 @@ public class ProjectService : IProjectService
                 .SetProperty(p => p.UpdatedAt, now), ct);
         if (updated == 0)
             throw new ConflictException("Bài nộp đã được xử lý");
+
+        var finalAction = newStatus == FinalSubmissionStatuses.Accepted
+            ? AuditActions.ApproveFinal
+            : AuditActions.RejectFinal;
+        await _auditLogger.AddAsync(finalAction, nameof(Project), projectId.ToString(),
+            newValue: new { Status = newStatus, Comment = comment }, ct: ct);
+        await _uow.SaveChangesAsync(ct);
 
         await _projectNotifier.FinalReviewedAsync(projectId, ct);
         await _changes.ProjectChangedAsync(projectId);

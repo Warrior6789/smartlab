@@ -7,6 +7,7 @@ using SmartLab.BLL.Constants;
 using SmartLab.BLL.DTOs.Inventory;
 using SmartLab.BLL.External.CurrentUser;
 using SmartLab.BLL.External.Storage;
+using SmartLab.BLL.Interfaces.AuditLogs;
 using SmartLab.BLL.Interfaces.Inventory;
 using SmartLab.DAL.Entities;
 using SmartLab.DAL.UnitOfWork;
@@ -32,14 +33,17 @@ public class StockReceiptService : IStockReceiptService
     private readonly IUnitOfWork _uow;
     private readonly ICurrentUserService _currentUser;
     private readonly IFileStorage _fileStorage;
+    private readonly IAuditLogger _auditLogger;
     private readonly ILogger<StockReceiptService> _logger;
 
     public StockReceiptService(
-        IUnitOfWork uow, ICurrentUserService currentUser, IFileStorage fileStorage, ILogger<StockReceiptService> logger)
+        IUnitOfWork uow, ICurrentUserService currentUser, IFileStorage fileStorage,
+        IAuditLogger auditLogger, ILogger<StockReceiptService> logger)
     {
         _uow = uow;
         _currentUser = currentUser;
         _fileStorage = fileStorage;
+        _auditLogger = auditLogger;
         _logger = logger;
     }
 
@@ -205,6 +209,8 @@ public class StockReceiptService : IStockReceiptService
             receipt.InventoryTransactions.Add(ReceiptTransaction(line.ComponentId, line.CabinetId, line.Quantity, null, userId, now));
 
         await _uow.Repository<StockReceipt>().AddAsync(receipt, ct);
+        await _auditLogger.AddAsync(AuditActions.CreateStockReceipt, nameof(StockReceipt), receipt.ReceiptId.ToString(),
+            newValue: new { receipt.ReceiptCode, receipt.SupplierName, receipt.TotalAmount, LineCount = request.Items.Count }, ct: ct);
         var consumableLines = ConsumableRequestLines(request, components);
 
         var attempt = 1;
@@ -547,6 +553,8 @@ public class StockReceiptService : IStockReceiptService
             transaction.ReceiptId = receiptId;
             await _uow.Repository<InventoryTransaction>().AddAsync(transaction, ct);
         }
+        await _auditLogger.AddAsync(AuditActions.CancelStockReceipt, nameof(StockReceipt), receiptId.ToString(),
+            newValue: new { Reason = reason }, ct: ct);
         await _uow.SaveChangesAsync(ct);
 
         await tx.CommitAsync(ct);
