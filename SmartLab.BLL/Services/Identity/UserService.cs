@@ -155,6 +155,8 @@ public class UserService : IUserService
         var users = _uow.Repository<User>();
         var user = await users.Query()
                        .Include(u => u.StudentProfile)
+                       .Include(u => u.UserRoles).ThenInclude(ur => ur.Role)
+                       .AsSplitQuery()
                        .FirstOrDefaultAsync(u => u.UserId == userId, ct)
                    ?? throw new NotFoundException("Không tìm thấy người dùng");
 
@@ -175,7 +177,20 @@ public class UserService : IUserService
         }
 
         var now = DateTime.UtcNow;
-        var oldValue = new { user.FullName, user.Email, user.PhoneNumber, StudentCode = user.StudentProfile?.StudentCode };
+        var oldValue = new { user.FullName, user.Email, user.PhoneNumber, user.IsActive, StudentCode = user.StudentProfile?.StudentCode };
+
+        if (request.IsActive.HasValue && user.IsActive != request.IsActive.Value)
+        {
+            if (!request.IsActive.Value && user.UserRoles.Any(ur => ur.Role.RoleName == RoleNames.Admin))
+                throw new ForbiddenException("Không thể khóa tài khoản Admin");
+
+            user.IsActive = request.IsActive.Value;
+            if (!user.IsActive)
+            {
+                user.TokenVersion++;
+                _sessionChecker.Forget(user.UserId);
+            }
+        }
 
         user.FullName = request.FullName.Trim();
         user.Email = email;
@@ -185,7 +200,7 @@ public class UserService : IUserService
             user.StudentProfile.StudentCode = studentCode;
 
         await _auditLogger.AddAsync(AuditActions.UpdateUser, nameof(User), user.UserId.ToString(),
-            oldValue, new { user.FullName, user.Email, user.PhoneNumber, StudentCode = user.StudentProfile?.StudentCode }, ct: ct);
+            oldValue, new { user.FullName, user.Email, user.PhoneNumber, user.IsActive, StudentCode = user.StudentProfile?.StudentCode }, ct: ct);
 
         try
         {
