@@ -53,6 +53,9 @@ public interface IBorrowNotifier
     /// <summary>The due date is tomorrow and components are still out.</summary>
     Task DueSoonAsync(Guid borrowRequestId, CancellationToken ct = default);
 
+    /// <summary>Today is the due date and components are still out.</summary>
+    Task DueTodayAsync(Guid borrowRequestId, CancellationToken ct = default);
+
     /// <summary>The due date has passed by <paramref name="daysOverdue"/> days and components are still out.</summary>
     Task OverdueAsync(Guid borrowRequestId, int daysOverdue, CancellationToken ct = default);
 

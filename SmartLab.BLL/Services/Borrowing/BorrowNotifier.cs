@@ -320,14 +320,44 @@ public class BorrowNotifier : IBorrowNotifier
         if (stillOut.Count == 0)
             return;
 
+        var needsSlip = await LinesWithoutOpenSlip(borrowRequestId).AnyAsync(ct);
+        var actionNote = needsSlip
+            ? $"<p>Nếu chưa tạo phiếu trả, hãy vào SmartLab mở đơn và bấm <b>Trả linh kiện</b> ngay để <b>{Encode(info.RoomCode)} - {Encode(info.RoomName)}</b> kịp duyệt và nhận đồ đúng hạn.</p>"
+            : $"<p>Hãy mang trả tại <b>{Encode(info.RoomCode)} - {Encode(info.RoomName)}</b> đúng hạn.</p>";
+
         var body =
             Greeting(info) +
             $"<p>Đơn mượn <b>{Encode(info.RequestCode)}</b>{ProjectText(info)} đến hạn trả vào <b>ngày mai " +
             $"{ToVietnamDate(info.DueDate)}</b>. Các linh kiện còn chưa trả:</p>" +
             ItemsTable(stillOut, true) +
-            $"<p>Hãy mang trả tại <b>{Encode(info.RoomCode)} - {Encode(info.RoomName)}</b> đúng hạn.</p>";
+            actionNote;
 
         await SendAsync(info, $"SmartLab - Đơn {info.RequestCode} sắp đến hạn trả", body);
+    }
+
+    public async Task DueTodayAsync(Guid borrowRequestId, CancellationToken ct = default)
+    {
+        var info = await LoadAsync(borrowRequestId, ct);
+        if (info == null)
+            return;
+
+        var stillOut = (await LoadLinesAsync(borrowRequestId, ct)).Where(l => l.Status == BorrowItemStatuses.Issued).ToList();
+        if (stillOut.Count == 0)
+            return;
+
+        var needsSlip = await LinesWithoutOpenSlip(borrowRequestId).AnyAsync(ct);
+        var actionNote = needsSlip
+            ? $"<p>Một số linh kiện chưa có phiếu trả. Hãy vào SmartLab tạo phiếu trả ngay hôm nay và liên hệ <b>{Encode(info.RoomCode)} - {Encode(info.RoomName)}</b> để tránh bị tính quá hạn từ ngày mai.</p>"
+            : $"<p>Hãy mang trả ngay trong hôm nay tại <b>{Encode(info.RoomCode)} - {Encode(info.RoomName)}</b> để tránh bị tính quá hạn.</p>";
+
+        var body =
+            Greeting(info) +
+            $"<p>Đơn mượn <b>{Encode(info.RequestCode)}</b>{ProjectText(info)} <b>đến hạn trả hôm nay " +
+            $"{ToVietnamDate(info.DueDate)}</b>. Các linh kiện còn chưa trả:</p>" +
+            ItemsTable(stillOut, true) +
+            actionNote;
+
+        await SendAsync(info, $"SmartLab - Đơn {info.RequestCode} đến hạn trả hôm nay", body);
     }
 
     public async Task OverdueAsync(Guid borrowRequestId, int daysOverdue, CancellationToken ct = default)
@@ -636,10 +666,7 @@ public class BorrowNotifier : IBorrowNotifier
         if (info == null)
             return false;
 
-        var lineIds = await _uow.Repository<BorrowItem>().QueryNoTracking()
-            .Where(i => i.BorrowRequestId == borrowRequestId
-                        && i.Status == BorrowItemStatuses.Issued
-                        && !i.BorrowReturnSlipItems.Any(s => ReturnSlipStatuses.Open.Contains(s.ReturnSlip.Status)))
+        var lineIds = await LinesWithoutOpenSlip(borrowRequestId)
             .Select(i => i.BorrowItemId)
             .ToListAsync(ct);
         if (lineIds.Count == 0)
@@ -654,9 +681,15 @@ public class BorrowNotifier : IBorrowNotifier
             $"<p>Hãy vào SmartLab, mở đơn mượn và bấm <b>Trả linh kiện</b>. Lab <b>{Encode(info.RoomCode)} - {Encode(info.RoomName)}</b> " +
             "sẽ duyệt và báo ngày mang đồ lên.</p>";
 
-        await SendAsync(info, $"SmartLab - Đơn {info.RequestCode} còn {daysLeft} ngày, hãy tạo phiếu trả", body, sendEmail: false);
+        await SendAsync(info, $"SmartLab - Đơn {info.RequestCode} còn {daysLeft} ngày, hãy tạo phiếu trả", body);
         return true;
     }
+
+    private IQueryable<BorrowItem> LinesWithoutOpenSlip(Guid borrowRequestId)
+        => _uow.Repository<BorrowItem>().QueryNoTracking()
+            .Where(i => i.BorrowRequestId == borrowRequestId
+                        && i.Status == BorrowItemStatuses.Issued
+                        && !i.BorrowReturnSlipItems.Any(s => ReturnSlipStatuses.Open.Contains(s.ReturnSlip.Status)));
 
     public async Task ReturnSlipTomorrowAsync(Guid returnSlipId, CancellationToken ct = default)
     {

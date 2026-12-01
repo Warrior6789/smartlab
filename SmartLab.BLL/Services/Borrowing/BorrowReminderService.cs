@@ -94,6 +94,11 @@ public class BorrowReminderService : IBorrowReminderService
                 await _notifier.DueSoonAsync(request.BorrowRequestId, ct);
                 sent++;
             }
+            else if (daysOverdue == 0)
+            {
+                await _notifier.DueTodayAsync(request.BorrowRequestId, ct);
+                sent++;
+            }
             else if (IsOverdueReminderDay(daysOverdue))
             {
                 await _notifier.OverdueAsync(request.BorrowRequestId, daysOverdue, ct);

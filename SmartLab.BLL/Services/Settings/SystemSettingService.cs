@@ -14,11 +14,14 @@ namespace SmartLab.BLL.Services.Settings;
 public class SystemSettingService : ISystemSettingService
 {
     private const int MaxDaysOrTimes = 365;
+    private const int MaxSupplementaryTimes = 50;
 
     /// <summary>Keys Admin can change, in display order, with the description saved on a new row.</summary>
     private static readonly Dictionary<string, string> EditableKeys = new()
     {
         [SystemSettingKeys.BorrowDaysBeforeSemesterEnd] = "Hạn trả linh kiện sớm hơn ngày kết thúc học kỳ bao nhiêu ngày",
+        [SystemSettingKeys.BorrowCutoffDaysBeforeDue] = "Ngừng nhận đơn mượn mới và mượn thêm trước hạn trả bao nhiêu ngày",
+        [SystemSettingKeys.SupplementaryBorrowMaxTimes] = "Số lần gửi đơn mượn thêm tối đa cho mỗi đề tài (0 = không cho mượn thêm)",
         [SystemSettingKeys.BorrowReminderHour] = "Giờ (0-23, giờ Việt Nam) gửi email nhắc hạn trả mỗi ngày",
         [SystemSettingKeys.ClassMaxStudentsLimit] = "Sĩ số tối đa được phép đặt cho một lớp",
         [SystemSettingKeys.ClassDefaultMaxStudents] = "Sĩ số mặc định khi tạo lớp mà không nhập sĩ số",
@@ -107,10 +110,15 @@ public class SystemSettingService : ISystemSettingService
             if (number < 0 || number > 23)
                 throw new BadRequestException("Giờ gửi nhắc phải từ 0 đến 23");
         }
-        else if (key == SystemSettingKeys.BorrowDaysBeforeSemesterEnd)
+        else if (key == SystemSettingKeys.BorrowDaysBeforeSemesterEnd || key == SystemSettingKeys.BorrowCutoffDaysBeforeDue)
         {
             if (number < 0 || number > MaxDaysOrTimes)
                 throw new BadRequestException($"Giá trị phải từ 0 đến {MaxDaysOrTimes}");
+        }
+        else if (key == SystemSettingKeys.SupplementaryBorrowMaxTimes)
+        {
+            if (number < 0 || number > MaxSupplementaryTimes)
+                throw new BadRequestException($"Số lần mượn thêm tối đa phải từ 0 đến {MaxSupplementaryTimes}");
         }
         else if (key == SystemSettingKeys.ClassMaxStudentsLimit)
         {

@@ -42,7 +42,9 @@ public class UserService : IUserService
         var username = request.Username.Trim();
         var email = request.Email.Trim().ToLowerInvariant();
         var isLecturer = request.Role == RoleNames.Lecturer;
+        var isStudent = request.Role == RoleNames.Student;
         var instructorCode = isLecturer ? request.InstructorCode!.Trim().ToUpperInvariant() : null;
+        var studentCode = isStudent ? request.StudentCode!.Trim().ToUpperInvariant() : null;
 
         var users = _uow.Repository<User>();
         var errors = new Dictionary<string, string[]>();
@@ -53,6 +55,9 @@ public class UserService : IUserService
         if (isLecturer && await _uow.Repository<InstructorProfile>().QueryNoTracking()
                 .AnyAsync(i => i.InstructorCode == instructorCode, ct))
             errors["instructorCode"] = new[] { "Mã giảng viên đã tồn tại" };
+        if (isStudent && await _uow.Repository<StudentProfile>().QueryNoTracking()
+                .AnyAsync(s => s.StudentCode.ToUpper() == studentCode, ct))
+            errors["studentCode"] = new[] { "Mã sinh viên đã tồn tại" };
         if (errors.Count > 0)
             throw new ConflictException("Thông tin tài khoản bị trùng", errors);
 
@@ -69,6 +74,7 @@ public class UserService : IUserService
             FullName = request.FullName.Trim(),
             PhoneNumber = string.IsNullOrWhiteSpace(request.PhoneNumber) ? null : request.PhoneNumber.Trim(),
             IsActive = true,
+            MustChangePassword = true,
             CreatedAt = now,
             UpdatedAt = now,
         };
@@ -83,6 +89,23 @@ public class UserService : IUserService
             };
         }
 
+        if (isStudent)
+        {
+            user.StudentProfile = new StudentProfile
+            {
+                StudentCode = studentCode!,
+                Major = string.IsNullOrWhiteSpace(request.Major) ? null : request.Major.Trim(),
+                Cohort = string.IsNullOrWhiteSpace(request.Cohort) ? null : request.Cohort.Trim(),
+            };
+        }
+
+        await using var tx = await _uow.BeginTransactionAsync(ct);
+
+        if (isStudent && request.ClassId is { } classId)
+        {
+            await EnrollNewStudentAsync(user.StudentProfile!, classId, now, ct);
+        }
+
         try
         {
             await users.AddAsync(user, ct);
@@ -90,16 +113,54 @@ public class UserService : IUserService
         }
         catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
         {
-            throw new ConflictException("Username, email hoặc mã giảng viên đã được sử dụng");
+            throw new ConflictException("Username, email, mã giảng viên hoặc mã sinh viên đã được sử dụng");
         }
 
         await _auditLogger.AddAsync(AuditActions.CreateUser, nameof(User), user.UserId.ToString(),
-            newValue: new { user.Username, user.Email, user.FullName, request.Role, InstructorCode = instructorCode },
+            newValue: new
+            {
+                user.Username,
+                user.Email,
+                user.FullName,
+                request.Role,
+                InstructorCode = instructorCode,
+                StudentCode = studentCode,
+                ClassId = isStudent ? request.ClassId : null,
+            },
             ct: ct);
         await _uow.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
 
         await _changes.AccountChangedAsync(user.UserId);
         return await GetUserByIdAsync(user.UserId, ct);
+    }
+
+    private async Task EnrollNewStudentAsync(StudentProfile profile, Guid classId, DateTime now, CancellationToken ct)
+    {
+        var locked = await _uow.Repository<Class>().Query()
+            .Where(c => c.ClassId == classId)
+            .ExecuteUpdateAsync(s => s.SetProperty(c => c.MaxStudents, c => c.MaxStudents), ct);
+        if (locked == 0)
+            throw new NotFoundException("Không tìm thấy lớp học");
+
+        var classEntity = await _uow.Repository<Class>().QueryNoTracking()
+            .Where(c => c.ClassId == classId)
+            .Select(c => new { c.ClassId, c.MaxStudents, SemesterIsActive = c.Semester.IsActive })
+            .FirstAsync(ct);
+        if (!classEntity.SemesterIsActive)
+            throw new ConflictException("Học kỳ của lớp không còn hoạt động");
+
+        var studying = await _uow.Repository<ClassStudent>().QueryNoTracking()
+            .CountAsync(cs => cs.ClassId == classId && cs.Status == ClassStudentStatuses.Studying, ct);
+        if (studying >= classEntity.MaxStudents)
+            throw new ConflictException($"Lớp đã đủ {classEntity.MaxStudents} sinh viên");
+
+        profile.ClassStudents.Add(new ClassStudent
+        {
+            ClassId = classId,
+            EnrolledAt = now,
+            Status = ClassStudentStatuses.Studying,
+        });
     }
 
     public async Task<UserDetailResponse> AssignRolesAsync(

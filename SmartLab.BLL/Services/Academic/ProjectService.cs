@@ -729,13 +729,24 @@ public class ProjectService : IProjectService
     {
         var project = await GetProjectForLeaderAsync(projectId, ct);
         var deadline = await BorrowDeadline.GetAsync(_uow, project.ClassId, ct);
+        var maxTimes = await BorrowDeadline.GetSupplementaryMaxTimesAsync(_uow, ct);
+        var usedCount = await CountSupplementarySubmissionsAsync(projectId, ct);
+        var remainingCount = Math.Max(0, maxTimes - usedCount);
 
         return new BorrowDeadlineResponse
         {
             DueDate = deadline.DueDate,
+            BorrowCloseDate = deadline.BorrowCloseDate,
             SemesterCode = deadline.SemesterCode,
             DaysLeft = deadline.DaysLeft,
+            DaysLeftToBorrow = deadline.DaysLeftToBorrow,
+            CutoffDaysBeforeDue = deadline.CutoffDaysBeforeDue,
             CanBorrow = deadline.CanBorrow,
+            SupplementaryOpenDate = project.Status == ProjectStatuses.Approved ? project.ReviewedAt : null,
+            SupplementaryUsedCount = usedCount,
+            SupplementaryMaxTimes = maxTimes,
+            SupplementaryRemainingCount = remainingCount,
+            CanSupplementaryBorrow = deadline.CanBorrow && project.Status == ProjectStatuses.Approved && remainingCount > 0,
         };
     }
 
@@ -790,6 +801,13 @@ public class ProjectService : IProjectService
                             .AnyAsync(r => r.ProjectId == projectId && r.Status == BorrowRequestStatuses.Pending, token);
                         if (hasPending)
                             throw new ConflictException("Nhóm đang có đơn mượn thêm chờ duyệt");
+
+                        var maxTimes = await BorrowDeadline.GetSupplementaryMaxTimesAsync(_uow, token);
+                        if (maxTimes == 0)
+                            throw new ConflictException("Hệ thống hiện đang khóa chức năng mượn thêm linh kiện");
+                        var usedCount = await CountSupplementarySubmissionsAsync(projectId, token);
+                        if (usedCount >= maxTimes)
+                            throw new ConflictException($"Đề tài đã sử dụng hết {maxTimes}/{maxTimes} lượt gửi đơn mượn thêm");
 
                         var split = await LabSplit.SplitAsync(_uow, project.ClassId,
                             lines.Select(l => new LabSplit.Line(l.ComponentId, l.ComponentName, l.Quantity)).ToList(), token);
@@ -1127,6 +1145,17 @@ public class ProjectService : IProjectService
             .OrderBy(l => components[l.ComponentId].ComponentCode)
             .ToList();
     }
+
+    private Task<int> CountSupplementarySubmissionsAsync(Guid projectId, CancellationToken ct)
+        => _uow.Repository<BorrowRequest>().QueryNoTracking()
+            .Where(r => r.ProjectId == projectId
+                        && r.Purpose != null
+                        && r.Purpose.StartsWith(BorrowPurposes.SupplementaryPrefix)
+                        && r.Status != BorrowRequestStatuses.Rejected
+                        && r.Status != BorrowRequestStatuses.Cancelled)
+            .Select(r => r.RequestDate)
+            .Distinct()
+            .CountAsync(ct);
 
     /// <summary>One request per lab: the lines that lab lends, approved by the class lecturer.</summary>
     private static BorrowRequest NewBorrowRequest(
