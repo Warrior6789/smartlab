@@ -40,7 +40,7 @@ public class BorrowNotifier : IBorrowNotifier
             $"<p>Nhân viên lab <b>{Encode(info.RoomCode)} - {Encode(info.RoomName)}</b> đang kiểm tra linh kiện. " +
             "Hệ thống sẽ gửi mail tiếp khi đủ đồ để bạn đến nhận.</p>";
 
-        await SendAsync(info, $"SmartLab - Đơn {info.RequestCode} đã được duyệt", body);
+        await SendAsync(info, $"SmartLab - Đơn {info.RequestCode} đã được duyệt", body, sendEmail: false);
     }
 
     public async Task RejectedAsync(Guid borrowRequestId, CancellationToken ct = default)
@@ -173,7 +173,7 @@ public class BorrowNotifier : IBorrowNotifier
             $"<p>Hạn trả: <b>{ToVietnamDate(info.DueDate)}</b>, trả tại {Encode(info.RoomCode)}. " +
             "Vật tư tiêu hao dùng không hết thì mang trả lại. Mail này là biên nhận, bạn hãy giữ lại.</p>";
 
-        await SendAsync(info, $"SmartLab - Biên nhận mượn đồ đơn {info.RequestCode}", body);
+        await SendAsync(info, $"SmartLab - Biên nhận mượn đồ đơn {info.RequestCode}", body, sendEmail: false);
     }
 
     public async Task ReturnedAsync(
@@ -291,7 +291,7 @@ public class BorrowNotifier : IBorrowNotifier
             $"<p>Hạn trả vẫn là <b>{ToVietnamDate(info.DueDate)}</b>, trả tại {Encode(info.RoomCode)}. " +
             "Mail này là biên nhận, bạn hãy giữ lại.</p>";
 
-        await SendAsync(info, $"SmartLab - Biên nhận món thay thế đơn {info.RequestCode}", body);
+        await SendAsync(info, $"SmartLab - Biên nhận món thay thế đơn {info.RequestCode}", body, sendEmail: false);
     }
 
     public async Task ReplacementCancelledAsync(
@@ -307,7 +307,7 @@ public class BorrowNotifier : IBorrowNotifier
             "đã bị nhân viên lab hủy, bạn sẽ không nhận được con thay thế này.</p>" +
             $"<p>Lý do: {Encode(reason)}</p>";
 
-        await SendAsync(info, $"SmartLab - Món thay thế của đơn {info.RequestCode} đã bị hủy", body);
+        await SendAsync(info, $"SmartLab - Món thay thế của đơn {info.RequestCode} đã bị hủy", body, sendEmail: false);
     }
 
     public async Task DueSoonAsync(Guid borrowRequestId, CancellationToken ct = default)
@@ -422,24 +422,13 @@ public class BorrowNotifier : IBorrowNotifier
         StaffMailInfo info, Guid roomId, Guid? skipUserId, string subject, string body, Guid? returnSlipId = null)
     {
         var (refType, refId) = RefOf(info.BorrowRequestId, returnSlipId);
-        var staff = await _uow.Repository<LabRoomStaff>().QueryNoTracking()
+        var staffIds = await _uow.Repository<LabRoomStaff>().QueryNoTracking()
             .Where(s => s.RoomId == roomId && s.User.IsActive && s.UserId != skipUserId)
-            .Select(s => new { s.UserId, s.User.Email })
+            .Select(s => s.UserId)
             .ToListAsync(CancellationToken.None);
 
-        foreach (var member in staff)
-        {
-            await _notifications.SendAsync(member.UserId, subject, refType, refId);
-
-            try
-            {
-                await _email.SendAsync(member.Email, subject, body, CancellationToken.None);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Could not email staff {Email} about borrow request {Code}", member.Email, info.RequestCode);
-            }
-        }
+        foreach (var userId in staffIds)
+            await _notifications.SendAsync(userId, subject, refType, refId);
     }
 
     private static string RequesterText(StaffMailInfo info)
@@ -665,7 +654,7 @@ public class BorrowNotifier : IBorrowNotifier
             $"<p>Hãy vào SmartLab, mở đơn mượn và bấm <b>Trả linh kiện</b>. Lab <b>{Encode(info.RoomCode)} - {Encode(info.RoomName)}</b> " +
             "sẽ duyệt và báo ngày mang đồ lên.</p>";
 
-        await SendAsync(info, $"SmartLab - Đơn {info.RequestCode} còn {daysLeft} ngày, hãy tạo phiếu trả", body);
+        await SendAsync(info, $"SmartLab - Đơn {info.RequestCode} còn {daysLeft} ngày, hãy tạo phiếu trả", body, sendEmail: false);
         return true;
     }
 
@@ -857,10 +846,14 @@ public class BorrowNotifier : IBorrowNotifier
         return (NotificationRefTypes.BorrowRequest, borrowRequestId);
     }
 
-    private async Task SendAsync(MailInfo info, string subject, string body, Guid? returnSlipId = null)
+    private async Task SendAsync(
+        MailInfo info, string subject, string body, Guid? returnSlipId = null, bool sendEmail = true)
     {
         var (refType, refId) = RefOf(info.BorrowRequestId, returnSlipId);
         await _notifications.SendAsync(info.UserId, subject, refType, refId);
+
+        if (!sendEmail)
+            return;
 
         try
         {
