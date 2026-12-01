@@ -9,4 +9,7 @@ public class UpdateUserRequest
 
     /// <summary>New student code; only for accounts with a student profile. Null or empty keeps the current one.</summary>
     public string? StudentCode { get; set; }
+
+    /// <summary>Optional account active status; null keeps the current status.</summary>
+    public bool? IsActive { get; set; }
 }

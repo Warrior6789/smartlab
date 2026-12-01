@@ -1,5 +1,6 @@
 using SmartLab.BLL.Interfaces.Notifications;
 using ClosedXML.Excel;
+using System.Text;
 using System.Text.RegularExpressions;
 
 using Microsoft.EntityFrameworkCore;
@@ -95,106 +96,82 @@ public class ClassRosterService : IClassRosterService
         var alreadyInClass = 0;
 
         using var stream = request.File.OpenReadStream();
-        XLWorkbook workbook;
-        try
+        var rows = ReadRosterRows(stream, request.File.FileName);
+
+        result.TotalRows = rows.Count;
+
+        foreach (var row in rows)
         {
-            workbook = new XLWorkbook(stream);
-        }
-        catch (Exception)
-        {
-            throw new BadRequestException("File Excel không hợp lệ hoặc bị hỏng.");
-        }
+            var rowNo = row.RowNumber;
+            var studentCode = row.StudentCode;
+            var fullName = row.FullName;
+            var email = row.Email;
+            var major = row.Major;
+            var cohort = row.Cohort;
 
-        using (workbook)
-        {
-            IXLWorksheet sheet;
-            try
+            var line = new ImportRosterRowResult
             {
-                sheet = workbook.Worksheet(1);
-            }
-            catch (Exception)
+                RowNumber = rowNo,
+                StudentCode = studentCode,
+                FullName = fullName,
+                Email = email,
+            };
+            result.Rows.Add(line);
+
+            if (string.IsNullOrWhiteSpace(studentCode) || string.IsNullOrWhiteSpace(email))
             {
-                throw new BadRequestException("File Excel không có sheet dữ liệu hợp lệ.");
+                SkipRow(result, line, "Thiếu mã SV hoặc email.");
+                continue;
             }
 
-            var rows = sheet.RowsUsed().Skip(1).ToList();
-
-            result.TotalRows = rows.Count;
-
-            foreach (var row in rows)
+            if (!Regex.IsMatch(email, @"^[^@\s]+@[^@\s]+\.[^@\s]+$"))
             {
-                var rowNo = row.RowNumber();
-
-                var studentCode = row.Cell(1).GetString().Trim().ToUpperInvariant();
-                var fullName = row.Cell(2).GetString().Trim();
-                var email = row.Cell(3).GetString().Trim().ToLowerInvariant();
-                var major = row.Cell(4).GetString().Trim();
-                var cohort = row.Cell(5).GetString().Trim();
-
-                var line = new ImportRosterRowResult
-                {
-                    RowNumber = rowNo,
-                    StudentCode = studentCode,
-                    FullName = fullName,
-                    Email = email,
-                };
-                result.Rows.Add(line);
-
-                if (string.IsNullOrWhiteSpace(studentCode) || string.IsNullOrWhiteSpace(email))
-                {
-                    SkipRow(result, line, "Thiếu mã SV hoặc email.");
-                    continue;
-                }
-
-                if (!Regex.IsMatch(email, @"^[^@\s]+@[^@\s]+\.[^@\s]+$"))
-                {
-                    SkipRow(result, line, $"Email '{email}' sai định dạng.");
-                    continue;
-                }
-
-                if (!seenCodes.Add(studentCode) || !seenEmails.Add(email))
-                {
-                    SkipRow(result, line, "MSSV hoặc email bị lặp trong file.");
-                    continue;
-                }
-
-                var outcome = await EnrollRowAsync(batch, new RosterRow(
-                    studentCode,
-                    fullName,
-                    email,
-                    string.IsNullOrWhiteSpace(major) ? null : major,
-                    string.IsNullOrWhiteSpace(cohort) ? null : cohort), ct);
-
-                if (outcome.Error != null)
-                {
-                    if (outcome.AlreadyInClass)
-                        alreadyInClass++;
-                    SkipRow(result, line, outcome.Error);
-                    continue;
-                }
-
-                if (outcome.Password != null)
-                {
-                    newAccounts.Add((outcome.User!, outcome.Password, outcome.ActivationToken!));
-                    result.CreatedUsers++;
-                    line.Outcome = RosterRowOutcomes.NewAccount;
-                    line.Message = "Đã tạo tài khoản và gửi email kích hoạt";
-                }
-                else
-                {
-                    result.ExistingAccounts++;
-                    line.Outcome = RosterRowOutcomes.ExistingAccount;
-                    line.Message = "Đã có tài khoản, thêm vào lớp";
-                }
-
-                enrolled.Add((line, outcome.User!));
-                line.IsActive = outcome.User!.IsActive;
-                line.ActivationPending = outcome.ActivationPending;
-                if (string.IsNullOrWhiteSpace(line.FullName))
-                    line.FullName = outcome.User!.FullName;
-
-                result.EnrolledStudents++;
+                SkipRow(result, line, $"Email '{email}' sai định dạng.");
+                continue;
             }
+
+            if (!seenCodes.Add(studentCode) || !seenEmails.Add(email))
+            {
+                SkipRow(result, line, "MSSV hoặc email bị lặp trong file.");
+                continue;
+            }
+
+            var outcome = await EnrollRowAsync(batch, new RosterRow(
+                studentCode,
+                fullName,
+                email,
+                string.IsNullOrWhiteSpace(major) ? null : major,
+                string.IsNullOrWhiteSpace(cohort) ? null : cohort), ct);
+
+            if (outcome.Error != null)
+            {
+                if (outcome.AlreadyInClass)
+                    alreadyInClass++;
+                SkipRow(result, line, outcome.Error);
+                continue;
+            }
+
+            if (outcome.Password != null)
+            {
+                newAccounts.Add((outcome.User!, outcome.Password, outcome.ActivationToken!));
+                result.CreatedUsers++;
+                line.Outcome = RosterRowOutcomes.NewAccount;
+                line.Message = "Đã tạo tài khoản và gửi email kích hoạt";
+            }
+            else
+            {
+                result.ExistingAccounts++;
+                line.Outcome = RosterRowOutcomes.ExistingAccount;
+                line.Message = "Đã có tài khoản, thêm vào lớp";
+            }
+
+            enrolled.Add((line, outcome.User!));
+            line.IsActive = outcome.User!.IsActive;
+            line.ActivationPending = outcome.ActivationPending;
+            if (string.IsNullOrWhiteSpace(line.FullName))
+                line.FullName = outcome.User!.FullName;
+
+            result.EnrolledStudents++;
         }
 
         if (alreadyInClass > 0 && alreadyInClass == result.TotalRows)
@@ -612,5 +589,129 @@ public class ClassRosterService : IClassRosterService
             PreviousInstructorName = previousName,
             AccountCreated = accountCreated,
         };
+    }
+
+    private sealed record RawRosterRow(
+        int RowNumber, string StudentCode, string FullName, string Email, string Major, string Cohort);
+
+    private static List<RawRosterRow> ReadRosterRows(Stream stream, string fileName)
+    {
+        if (Path.GetExtension(fileName).Equals(".csv", StringComparison.OrdinalIgnoreCase))
+            return ReadCsvRows(stream);
+
+        XLWorkbook workbook;
+        try
+        {
+            workbook = new XLWorkbook(stream);
+        }
+        catch (Exception)
+        {
+            throw new BadRequestException("File Excel không hợp lệ hoặc bị hỏng.");
+        }
+
+        using (workbook)
+        {
+            IXLWorksheet sheet;
+            try
+            {
+                sheet = workbook.Worksheet(1);
+            }
+            catch (Exception)
+            {
+                throw new BadRequestException("File Excel không có sheet dữ liệu hợp lệ.");
+            }
+
+            return sheet.RowsUsed()
+                .Skip(1)
+                .Select(row => new RawRosterRow(
+                    row.RowNumber(),
+                    row.Cell(1).GetString().Trim().ToUpperInvariant(),
+                    row.Cell(2).GetString().Trim(),
+                    row.Cell(3).GetString().Trim().ToLowerInvariant(),
+                    row.Cell(4).GetString().Trim(),
+                    row.Cell(5).GetString().Trim()))
+                .ToList();
+        }
+    }
+
+    private static List<RawRosterRow> ReadCsvRows(Stream stream)
+    {
+        using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, leaveOpen: true);
+        var rows = new List<RawRosterRow>();
+        var lineNo = 0;
+        char? delimiter = null;
+
+        while (reader.ReadLine() is { } line)
+        {
+            lineNo++;
+            if (string.IsNullOrWhiteSpace(line))
+                continue;
+
+            if (delimiter == null)
+            {
+                delimiter = line.Count(c => c == ';') > line.Count(c => c == ',') ? ';' : ',';
+                continue; // skip header row
+            }
+
+            var cols = ParseCsvLine(line, delimiter.Value);
+            string Col(int idx) => idx < cols.Count ? cols[idx].Trim() : string.Empty;
+
+            rows.Add(new RawRosterRow(
+                lineNo,
+                Col(0).ToUpperInvariant(),
+                Col(1),
+                Col(2).ToLowerInvariant(),
+                Col(3),
+                Col(4)));
+        }
+
+        return rows;
+    }
+
+    private static List<string> ParseCsvLine(string line, char delimiter)
+    {
+        var result = new List<string>();
+        var sb = new StringBuilder();
+        var inQuotes = false;
+
+        for (var i = 0; i < line.Length; i++)
+        {
+            var ch = line[i];
+            if (inQuotes)
+            {
+                if (ch == '"')
+                {
+                    if (i + 1 < line.Length && line[i + 1] == '"')
+                    {
+                        sb.Append('"');
+                        i++;
+                    }
+                    else
+                    {
+                        inQuotes = false;
+                    }
+                }
+                else
+                {
+                    sb.Append(ch);
+                }
+            }
+            else if (ch == '"')
+            {
+                inQuotes = true;
+            }
+            else if (ch == delimiter)
+            {
+                result.Add(sb.ToString());
+                sb.Clear();
+            }
+            else
+            {
+                sb.Append(ch);
+            }
+        }
+
+        result.Add(sb.ToString());
+        return result;
     }
 }
