@@ -10,6 +10,7 @@ public class ForgotPasswordRequestValidator : AbstractValidator<ForgotPasswordRe
         RuleFor(x => x.Email)
             .Cascade(CascadeMode.Stop)
             .NotEmpty().WithMessage("Email là bắt buộc")
+            .MaximumLength(255).WithMessage("Email tối đa 255 ký tự")
             .EmailAddress().WithMessage("Email không hợp lệ");
     }
 }

@@ -20,7 +20,7 @@ public class CreateCabinetRequestValidator : AbstractValidator<CreateCabinetRequ
         RuleFor(x => x.TrackingType)
             .Cascade(CascadeMode.Stop)
             .NotEmpty().WithMessage("Loại tủ là bắt buộc")
-            .Must(t => t != null && ComponentTrackingTypes.All.Contains(t))
+            .Must(t => t != null && ComponentTrackingTypes.All.Contains(t.Trim().ToUpperInvariant()))
             .WithMessage("Loại tủ phải là Tiêu hao, Tái sử dụng hoặc Giá trị cao");
     }
 }

@@ -12,6 +12,7 @@ public class AssignRolesRequestValidator : AbstractValidator<AssignRolesRequest>
     public AssignRolesRequestValidator()
     {
         RuleFor(x => x.Roles)
+            .Cascade(CascadeMode.Stop)
             .NotEmpty().WithMessage("Phải có ít nhất 1 role")
             .Must(r => r.Distinct().Count() == r.Count).WithMessage("Danh sách role bị trùng");
 
