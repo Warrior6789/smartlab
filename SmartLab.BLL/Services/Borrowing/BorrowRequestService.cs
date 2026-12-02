@@ -334,11 +334,21 @@ public class BorrowRequestService : IBorrowRequestService
         string? aiDetail = null;
         if (photoType == HandoverPhotoTypes.Issue)
         {
-            var lines = await LoadPhotoLinesAsync(borrowRequestId, ct);
+            var lines = await LoadPhotoLinesAsync(borrowRequestId, BorrowItemStatuses.Pending, ct);
             var listed = lines.Select(l => new ListedComponent(l.ComponentCode, l.ComponentName)).ToList();
             var reading = await _cardChecker.ReadHandoverAsync(bytes, request.File.ContentType, listed, ct);
             aiResult = CompareStudentCard(reading, info.StudentCode);
             aiDetail = HandoverPhotoCheck.ToDetail(reading, info.StudentCode, lines);
+        }
+        else if (photoType == HandoverPhotoTypes.Return)
+        {
+            var lines = await LoadPhotoLinesAsync(borrowRequestId, BorrowItemStatuses.Issued, ct);
+            if (lines.Count > 0)
+            {
+                var listed = lines.Select(l => new ListedComponent(l.ComponentCode, l.ComponentName)).ToList();
+                var reading = await _cardChecker.ReadHandoverAsync(bytes, request.File.ContentType, listed, ct);
+                aiDetail = HandoverPhotoCheck.ToDetail(reading, info.StudentCode, lines);
+            }
         }
 
         StoredFile stored;
@@ -1577,11 +1587,11 @@ public class BorrowRequestService : IBorrowRequestService
     };
 
     /// <summary>Student code on the card vs the borrower's (spaces and case ignored).</summary>
-    /// <summary>Components still to hand over (the whole Ready request, or the replacements), one line per component.</summary>
-    private async Task<List<HandoverPhotoCheck.Line>> LoadPhotoLinesAsync(Guid borrowRequestId, CancellationToken ct)
+    /// <summary>Components to check in handover photo (Pending for Issue, Issued for Return), one line per component.</summary>
+    private async Task<List<HandoverPhotoCheck.Line>> LoadPhotoLinesAsync(Guid borrowRequestId, string itemStatus, CancellationToken ct)
     {
         var items = await _uow.Repository<BorrowItem>().QueryNoTracking()
-            .Where(i => i.BorrowRequestId == borrowRequestId && i.Status == BorrowItemStatuses.Pending)
+            .Where(i => i.BorrowRequestId == borrowRequestId && i.Status == itemStatus)
             .Select(i => new
             {
                 i.Component.ComponentCode,
