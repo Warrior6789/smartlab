@@ -22,6 +22,12 @@ public class SemesterService : ISemesterService
         _auditLogger = auditLogger;
     }
 
+    private static readonly string[] UnfinishedBorrowStatuses =
+    {
+        BorrowRequestStatuses.Pending, BorrowRequestStatuses.Approved, BorrowRequestStatuses.Ready,
+        BorrowRequestStatuses.Borrowing, BorrowRequestStatuses.Overdue,
+    };
+
     private static DateOnly TodayInVietnam() => DateOnly.FromDateTime(DateTime.UtcNow.AddHours(7));
 
     /// <summary>Spring = starts January to April, Summer = May to August, Fall = September to December.</summary>
@@ -97,7 +103,6 @@ public class SemesterService : ISemesterService
         await _uow.Repository<Semester>().AddAsync(semester, ct);
         await _auditLogger.AddAsync(AuditActions.CreateSemester, nameof(Semester), semester.SemesterId.ToString(),
             newValue: new { semester.SemesterCode, semester.StartDate, semester.EndDate }, ct: ct);
-        // Lỗi 8: bắt race condition unique violation
         try
         {
             await _uow.SaveChangesAsync(ct);
@@ -137,9 +142,26 @@ public class SemesterService : ISemesterService
         if (request.EndDate != semester.EndDate && request.EndDate < today)
             throw new BadRequestException("Ngày kết thúc mới không được ở quá khứ.");
 
+        var newTerm = TermFor(request.StartDate);
+        if (newTerm != semester.Term || request.StartDate.Year != semester.Year)
+            throw new BadRequestException(
+                $"Ngày bắt đầu mới rơi vào kỳ {newTerm} {request.StartDate.Year}, khác với mã kỳ {semester.SemesterCode} ({semester.Term} {semester.Year}). Hãy tạo kỳ học mới.");
+
+        var shortened = request.EndDate < semester.EndDate;
+        var closing = semester.IsActive && !request.IsActive;
+        if (shortened || closing)
+        {
+            var openRequests = await _uow.Repository<BorrowRequest>().QueryNoTracking()
+                .CountAsync(r => r.Class != null && r.Class.SemesterId == id && UnfinishedBorrowStatuses.Contains(r.Status), ct);
+            if (openRequests > 0 && closing)
+                throw new ConflictException(
+                    $"Kỳ học đang có {openRequests} đơn mượn chưa xong (chờ duyệt, đang chuẩn bị hoặc đang mượn) nên chưa đóng được.");
+            if (openRequests > 0)
+                throw new ConflictException(
+                    $"Kỳ học đang có {openRequests} đơn mượn chưa xong, hạn trả đã tính theo ngày kết thúc cũ nên không rút ngắn kỳ được.");
+        }
+
         var oldValue = new { semester.StartDate, semester.EndDate, semester.IsActive };
-        semester.Term = TermFor(request.StartDate);
-        semester.Year = request.StartDate.Year;
         semester.StartDate = request.StartDate;
         semester.EndDate = request.EndDate;
         semester.IsActive = request.IsActive;

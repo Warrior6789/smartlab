@@ -143,6 +143,19 @@ public class LabRoomService : ILabRoomService
 
     public async Task<IReadOnlyList<LabRoomStaffResponse>> RemoveStaffAsync(Guid roomId, Guid userId, CancellationToken ct = default)
     {
+        var othersLeft = await _uow.Repository<LabRoomStaff>().QueryNoTracking()
+            .AnyAsync(s => s.RoomId == roomId && s.UserId != userId, ct);
+        if (!othersLeft)
+        {
+            var courseCodes = await _uow.Repository<Course>().QueryNoTracking()
+                .Where(c => c.RoomId == roomId)
+                .Select(c => c.CourseCode)
+                .ToListAsync(ct);
+            if (courseCodes.Count > 0)
+                throw new ConflictException(
+                    $"Lab đang dùng cho môn {string.Join(", ", courseCodes)} nên phải còn ít nhất 1 nhân viên phụ trách. Hãy phân công người khác trước rồi mới gỡ");
+        }
+
         var removed = await _uow.Repository<LabRoomStaff>().Query()
             .Where(s => s.RoomId == roomId && s.UserId == userId)
             .ExecuteDeleteAsync(ct);
