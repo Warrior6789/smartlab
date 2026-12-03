@@ -67,7 +67,7 @@ internal static class IssueReportConfirmationHandler
                 throw new ConflictException("Dòng mượn đã thay đổi, không thể xác nhận sự cố");
         }
 
-        var reasonPrefix = report.IssueType == IssueTypes.Lost ? "Lost" : "Retired";
+        var reasonPrefix = report.IssueType == IssueTypes.Lost ? "Thất lạc" : "Thanh lý";
         var reason = AppendNote($"{reasonPrefix}: sự cố {report.IssueReportId}", note);
         await uow.Repository<InventoryTransaction>().AddAsync(new InventoryTransaction
         {

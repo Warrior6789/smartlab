@@ -10,7 +10,7 @@ public class AddClassStudentRequestValidator : AbstractValidator<AddClassStudent
     {
         RuleFor(x => x.Email)
             .NotEmpty().WithMessage("Email không được để trống")
-            .EmailAddress().WithMessage("Email sai định dạng")
+            .Matches(@"^[^\s@]+@[^\s@]+\.[^\s@]+$").WithMessage("Email sai định dạng")
             .MaximumLength(255).WithMessage("Email không được vượt quá 255 ký tự");
 
         RuleFor(x => x.StudentCode)

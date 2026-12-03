@@ -16,7 +16,7 @@ public class UpdateUserRequestValidator : AbstractValidator<UpdateUserRequest>
         RuleFor(x => x.Email)
             .NotEmpty().WithMessage("Email là bắt buộc")
             .MaximumLength(255).WithMessage("Email tối đa 255 ký tự")
-            .EmailAddress().WithMessage("Email không hợp lệ");
+            .Matches(@"^[^\s@]+@[^\s@]+\.[^\s@]+$").WithMessage("Email không hợp lệ");
 
         RuleFor(x => x.PhoneNumber)
             .MaximumLength(15).WithMessage("Số điện thoại tối đa 15 ký tự")

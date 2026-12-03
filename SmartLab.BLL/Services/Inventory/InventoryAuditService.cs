@@ -789,7 +789,7 @@ public class InventoryAuditService : IInventoryAuditService
                 CabinetId = cabinetId,
                 ItemId = item.ItemId,
                 QuantityChange = -1,
-                Reason = $"{ComponentItemStatuses.Lost}: kiểm kê không tìm thấy",
+                Reason = "Thất lạc: kiểm kê không tìm thấy",
                 AuditId = auditId,
                 CreatedBy = userId,
                 CreatedAt = now,

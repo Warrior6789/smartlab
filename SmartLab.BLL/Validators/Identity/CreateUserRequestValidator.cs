@@ -21,7 +21,7 @@ public class CreateUserRequestValidator : AbstractValidator<CreateUserRequest>
         RuleFor(x => x.Email)
             .NotEmpty().WithMessage("Email là bắt buộc")
             .MaximumLength(255).WithMessage("Email tối đa 255 ký tự")
-            .EmailAddress().WithMessage("Email không hợp lệ");
+            .Matches(@"^[^\s@]+@[^\s@]+\.[^\s@]+$").WithMessage("Email không hợp lệ");
 
         RuleFor(x => x.Password)
             .NotEmpty().WithMessage("Mật khẩu là bắt buộc")
