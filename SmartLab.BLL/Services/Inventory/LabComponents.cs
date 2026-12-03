@@ -23,6 +23,22 @@ internal static class LabComponents
             $"{roomCode} không nhận {JoinNames(missing)}. Quản lý kho thêm linh kiện vào danh sách của lab trước khi nhập");
     }
 
+    /// <summary>
+    /// 400 when an extra unit found in an inventory count is said to be a component not on the lab's list:
+    /// it could never be received into that lab later.
+    /// </summary>
+    public static async Task EnsureCountableAsync(
+        IUnitOfWork uow, Guid roomId, IReadOnlyCollection<Guid> componentIds, CancellationToken ct)
+    {
+        var missing = await MissingNamesAsync(uow, roomId, componentIds, ct);
+        if (missing.Count == 0)
+            return;
+
+        var roomCode = await RoomCodeAsync(uow, roomId, ct);
+        throw new BadRequestException(
+            $"{JoinNames(missing)} không có trong danh sách linh kiện của {roomCode}. Chọn đúng linh kiện của lab cho thiết bị thừa");
+    }
+
     private static async Task<List<string>> MissingNamesAsync(
         IUnitOfWork uow, Guid roomId, IReadOnlyCollection<Guid> componentIds, CancellationToken ct)
     {

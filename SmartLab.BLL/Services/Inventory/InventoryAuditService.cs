@@ -526,6 +526,12 @@ public class InventoryAuditService : IInventoryAuditService
                 .CountAsync(c => componentIds.Contains(c.ComponentId), ct);
             if (known < componentIds.Count)
                 throw new BadRequestException("Có thiết bị thừa chọn linh kiện không tồn tại");
+
+            var roomId = await _uow.Repository<StorageCabinet>().QueryNoTracking()
+                .Where(c => c.CabinetId == audit.CabinetId)
+                .Select(c => c.RoomId)
+                .FirstAsync(ct);
+            await LabComponents.EnsureCountableAsync(_uow, roomId, componentIds, ct);
         }
 
         var now = DateTime.UtcNow;
