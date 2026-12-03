@@ -281,7 +281,7 @@ public class BorrowRequestService : IBorrowRequestService
         using var buffer = new MemoryStream();
         await request.File.CopyToAsync(buffer, ct);
 
-        var reading = await _cardChecker.ReadAsync(buffer.ToArray(), request.File.ContentType, ct);
+        var reading = await _cardChecker.ReadAsync(buffer.ToArray(), ImageFiles.MimeType(request.File), ct);
         var isCard = reading?.IsStudentCard == true;
         return new StudentCardReadResponse
         {
@@ -336,7 +336,7 @@ public class BorrowRequestService : IBorrowRequestService
         {
             var lines = await LoadPhotoLinesAsync(borrowRequestId, BorrowItemStatuses.Pending, ct);
             var listed = lines.Select(l => new ListedComponent(l.ComponentCode, l.ComponentName)).ToList();
-            var reading = await _cardChecker.ReadHandoverAsync(bytes, request.File.ContentType, listed, ct);
+            var reading = await _cardChecker.ReadHandoverAsync(bytes, ImageFiles.MimeType(request.File), listed, ct);
             aiResult = CompareStudentCard(reading, info.StudentCode);
             aiDetail = HandoverPhotoCheck.ToDetail(reading, info.StudentCode, lines);
         }
@@ -346,7 +346,7 @@ public class BorrowRequestService : IBorrowRequestService
             if (lines.Count > 0)
             {
                 var listed = lines.Select(l => new ListedComponent(l.ComponentCode, l.ComponentName)).ToList();
-                var reading = await _cardChecker.ReadHandoverAsync(bytes, request.File.ContentType, listed, ct);
+                var reading = await _cardChecker.ReadHandoverAsync(bytes, ImageFiles.MimeType(request.File), listed, ct);
                 aiDetail = HandoverPhotoCheck.ToDetail(reading, info.StudentCode, lines);
             }
         }

@@ -15,8 +15,7 @@ public class UploadDatasheetRequestValidator : AbstractValidator<UploadDatasheet
             .NotNull().WithMessage("Chưa chọn file datasheet")
             .Must(f => f.Length > 0).WithMessage("File datasheet rỗng")
             .Must(f => f.Length <= MaxFileBytes).WithMessage("Datasheet tối đa 10 MB")
-            .Must(f => Path.GetExtension(f.FileName).ToLowerInvariant() == ".pdf"
-                       && f.ContentType.Equals("application/pdf", StringComparison.OrdinalIgnoreCase))
+            .Must(f => Path.GetExtension(f.FileName).ToLowerInvariant() == ".pdf")
             .WithMessage("Datasheet phải là file PDF")
             .Must(HasPdfSignature).WithMessage("File không phải PDF hợp lệ");
     }
