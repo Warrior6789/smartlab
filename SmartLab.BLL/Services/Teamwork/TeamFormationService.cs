@@ -120,6 +120,7 @@ public class TeamFormationService : ITeamFormationService
             EnsureNotFinished(team);
 
             _uow.Repository<TeamMember>().Remove(team.TeamMembers.Single(m => m.StudentId == studentProfileId));
+            TeamLeaderTransfer.CancelIfFor(team, studentProfileId);
             team.UpdatedAt = DateTime.UtcNow;
             await SaveOrConflictAsync(token);
             return (team.TeamId, team.TeamName);
@@ -468,6 +469,7 @@ public class TeamFormationService : ITeamFormationService
             else
             {
                 _uow.Repository<TeamMember>().Remove(source.TeamMembers.Single(m => m.StudentId == request.StudentProfileId));
+                TeamLeaderTransfer.CancelIfFor(source, request.StudentProfileId);
                 source.UpdatedAt = now;
             }
 

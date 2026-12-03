@@ -370,6 +370,7 @@ public class TeamService : ITeamService
             await EnsureMembershipEditableAsync(teamId, ct);
             await TeamFormationGate.EnsureOpenForStudentsAsync(_uow, team.ClassId, ct);
             _uow.Repository<TeamMember>().Remove(member);
+            TeamLeaderTransfer.CancelIfFor(team, student.StudentProfileId);
         }, ct);
         await _changes.TeamChangedAsync(teamId, student.StudentProfileId);
         return result;
@@ -416,6 +417,7 @@ public class TeamService : ITeamService
             await EnsureMembershipEditableAsync(teamId, ct);
             await TeamFormationGate.EnsureOpenForStudentsAsync(_uow, team.ClassId, ct);
             _uow.Repository<TeamMember>().Remove(member);
+            TeamLeaderTransfer.CancelIfFor(team, studentProfileId);
         }, ct);
         await _changes.TeamChangedAsync(teamId, studentProfileId);
         await _notifier.MemberRemovedAsync(teamId, studentProfileId, CancellationToken.None);
@@ -490,10 +492,10 @@ public class TeamService : ITeamService
                 .AnyAsync(cs => cs.ClassId == team.ClassId && cs.StudentId == student.StudentProfileId && cs.Status == StudyingStatus, ct);
             if (!isMember || !studying)
                 throw new ConflictException("Bạn không còn là thành viên đang học của nhóm này");
-            var approved = await _uow.Repository<Project>().QueryNoTracking()
-                .AnyAsync(p => p.TeamId == teamId && p.Status == ProjectStatuses.Approved, ct);
-            if (approved)
-                throw new ConflictException("Đề tài của nhóm đã được duyệt, không đổi trưởng nhóm được");
+            var hasProject = await _uow.Repository<Project>().QueryNoTracking()
+                .AnyAsync(p => p.TeamId == teamId, ct);
+            if (hasProject)
+                throw new ConflictException("Nhóm đã đăng ký đề tài nên không đổi trưởng nhóm được nữa");
             team.LeaderId = student.StudentProfileId;
         }, ct);
 

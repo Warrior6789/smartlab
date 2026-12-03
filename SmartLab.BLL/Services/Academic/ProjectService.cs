@@ -259,6 +259,13 @@ public class ProjectService : IProjectService
                     .AnyAsync(m => m.TeamId == teamId && m.Status == TeamMemberStatuses.Pending, token))
                 throw new ConflictException("Nhóm vẫn còn lời mời đang chờ trả lời, hãy hủy hoặc chờ các bạn trả lời trước khi đăng ký đề tài");
             await TeamFormationGate.EnsureReadyForProjectAsync(_uow, current.ClassId, teamId, token);
+            var trackedTeam = await _uow.Repository<Team>().Query().SingleAsync(t => t.TeamId == teamId, token);
+            if (trackedTeam.PendingLeaderId != null)
+            {
+                trackedTeam.PendingLeaderId = null;
+                trackedTeam.LeaderTransferRequestedAt = null;
+                trackedTeam.UpdatedAt = now;
+            }
             try
             {
                 await _uow.Repository<Project>().AddAsync(project, token);
