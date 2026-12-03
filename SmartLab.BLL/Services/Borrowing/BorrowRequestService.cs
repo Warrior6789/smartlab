@@ -342,7 +342,7 @@ public class BorrowRequestService : IBorrowRequestService
         }
         else if (photoType == HandoverPhotoTypes.Return)
         {
-            var lines = await LoadPhotoLinesAsync(borrowRequestId, BorrowItemStatuses.Issued, ct);
+            var lines = await LoadReturnPhotoLinesAsync(borrowRequestId, ct);
             if (lines.Count > 0)
             {
                 var listed = lines.Select(l => new ListedComponent(l.ComponentCode, l.ComponentName)).ToList();
@@ -1586,30 +1586,57 @@ public class BorrowRequestService : IBorrowRequestService
         CreatedAt = now,
     };
 
-    /// <summary>Student code on the card vs the borrower's (spaces and case ignored).</summary>
     /// <summary>Components to check in handover photo (Pending for Issue, Issued for Return), one line per component.</summary>
     private async Task<List<HandoverPhotoCheck.Line>> LoadPhotoLinesAsync(Guid borrowRequestId, string itemStatus, CancellationToken ct)
     {
         var items = await _uow.Repository<BorrowItem>().QueryNoTracking()
             .Where(i => i.BorrowRequestId == borrowRequestId && i.Status == itemStatus)
-            .Select(i => new
-            {
+            .Select(i => new PhotoItem(
                 i.Component.ComponentCode,
                 i.Component.ComponentName,
                 i.Component.Unit,
                 i.Component.TrackingType,
-                i.Quantity,
-            })
+                i.Quantity))
             .ToListAsync(ct);
 
-        return items
+        return GroupPhotoLines(items);
+    }
+
+    /// <summary>
+    /// Components to check in a return photo: the still-issued lines on the request's approved return slips,
+    /// with the quantity on the slip; every issued line when no slip is approved.
+    /// </summary>
+    private async Task<List<HandoverPhotoCheck.Line>> LoadReturnPhotoLinesAsync(Guid borrowRequestId, CancellationToken ct)
+    {
+        var items = await _uow.Repository<BorrowReturnSlipItem>().QueryNoTracking()
+            .Where(s => s.ReturnSlip.BorrowRequestId == borrowRequestId
+                        && s.ReturnSlip.Status == ReturnSlipStatuses.Approved
+                        && s.BorrowItem.Status == BorrowItemStatuses.Issued)
+            .Select(s => new PhotoItem(
+                s.BorrowItem.Component.ComponentCode,
+                s.BorrowItem.Component.ComponentName,
+                s.BorrowItem.Component.Unit,
+                s.BorrowItem.Component.TrackingType,
+                s.Quantity))
+            .ToListAsync(ct);
+
+        if (items.Count == 0)
+            return await LoadPhotoLinesAsync(borrowRequestId, BorrowItemStatuses.Issued, ct);
+
+        return GroupPhotoLines(items);
+    }
+
+    private sealed record PhotoItem(string ComponentCode, string ComponentName, string Unit, string TrackingType, int Quantity);
+
+    private static List<HandoverPhotoCheck.Line> GroupPhotoLines(List<PhotoItem> items)
+        => items
             .GroupBy(i => new { i.ComponentCode, i.ComponentName, i.Unit, i.TrackingType })
             .Select(g => new HandoverPhotoCheck.Line(
                 g.Key.ComponentCode, g.Key.ComponentName, g.Key.Unit, g.Key.TrackingType, g.Sum(i => i.Quantity)))
             .OrderBy(l => l.ComponentName)
             .ToList();
-    }
 
+    /// <summary>Student code on the card vs the borrower's (spaces and case ignored).</summary>
     private static string CompareStudentCard(StudentCardReading? reading, string? expectedStudentCode)
     {
         if (reading == null || !reading.IsStudentCard
