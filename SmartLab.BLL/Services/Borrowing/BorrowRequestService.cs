@@ -340,9 +340,9 @@ public class BorrowRequestService : IBorrowRequestService
             aiResult = CompareStudentCard(reading, info.StudentCode);
             aiDetail = HandoverPhotoCheck.ToDetail(reading, info.StudentCode, lines);
         }
-        else if (photoType == HandoverPhotoTypes.Return)
+        else if (photoType == HandoverPhotoTypes.Return && !request.SkipAi)
         {
-            var lines = await LoadReturnPhotoLinesAsync(borrowRequestId, ct);
+            var lines = await LoadReturnPhotoLinesAsync(borrowRequestId, request.ReturnSlipId, ct);
             if (lines.Count > 0)
             {
                 var listed = lines.Select(l => new ListedComponent(l.ComponentCode, l.ComponentName)).ToList();
@@ -1603,15 +1603,21 @@ public class BorrowRequestService : IBorrowRequestService
     }
 
     /// <summary>
-    /// Components to check in a return photo: the still-issued lines on the request's approved return slips,
-    /// with the quantity on the slip; every issued line when no slip is approved.
+    /// Components to check in a return photo: the still-issued lines on the given approved return slip
+    /// (or on every approved slip of the request when none is given), with the quantity on the slip;
+    /// every issued line when no such slip line is found.
     /// </summary>
-    private async Task<List<HandoverPhotoCheck.Line>> LoadReturnPhotoLinesAsync(Guid borrowRequestId, CancellationToken ct)
+    private async Task<List<HandoverPhotoCheck.Line>> LoadReturnPhotoLinesAsync(
+        Guid borrowRequestId, Guid? returnSlipId, CancellationToken ct)
     {
-        var items = await _uow.Repository<BorrowReturnSlipItem>().QueryNoTracking()
+        var query = _uow.Repository<BorrowReturnSlipItem>().QueryNoTracking()
             .Where(s => s.ReturnSlip.BorrowRequestId == borrowRequestId
                         && s.ReturnSlip.Status == ReturnSlipStatuses.Approved
-                        && s.BorrowItem.Status == BorrowItemStatuses.Issued)
+                        && s.BorrowItem.Status == BorrowItemStatuses.Issued);
+        if (returnSlipId != null)
+            query = query.Where(s => s.ReturnSlipId == returnSlipId);
+
+        var items = await query
             .Select(s => new PhotoItem(
                 s.BorrowItem.Component.ComponentCode,
                 s.BorrowItem.Component.ComponentName,
