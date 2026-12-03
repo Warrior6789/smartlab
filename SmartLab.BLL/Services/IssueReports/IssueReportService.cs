@@ -706,8 +706,8 @@ public class IssueReportService : IIssueReportService
 
         if (!string.IsNullOrWhiteSpace(query.ItemCode))
         {
-            var itemCode = query.ItemCode.Trim();
-            reports = reports.Where(report => report.ComponentItem.ItemCode == itemCode);
+            var itemCode = query.ItemCode.Trim().ToLower();
+            reports = reports.Where(report => report.ComponentItem.ItemCode.ToLower().Contains(itemCode));
         }
 
         if (query.ReportedBy.HasValue)
