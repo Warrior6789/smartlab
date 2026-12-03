@@ -356,8 +356,10 @@ public class ProjectService : IProjectService
         Guid projectId, UpdateProjectLinksRequest request, CancellationToken ct = default)
     {
         var project = await GetProjectForLeaderAsync(projectId, ct);
+        if (project.Status != ProjectStatuses.Approved)
+            throw new ConflictException("Chỉ đề tài đã được duyệt mới có thể cập nhật bài nộp cuối kỳ");
         if (project.FinalStatus != null && FinalSubmissionStatuses.Locked.Contains(project.FinalStatus))
-            throw new ConflictException("Bài nộp đang chờ hoặc đã được xác nhận, không sửa link được");
+            throw new ConflictException("Bài nộp đang chờ hoặc đã được xác nhận, không sửa đường dẫn được");
 
         var result = await MutateFinalContentAsync(projectId, p =>
         {
@@ -479,9 +481,11 @@ public class ProjectService : IProjectService
 
         var project = await _uow.Repository<Project>().QueryNoTracking()
                           .FirstOrDefaultAsync(p => p.ProjectId == projectId, ct)
-                      ?? throw new NotFoundException("Không tìm thấy project");
+                      ?? throw new NotFoundException("Không tìm thấy đề tài");
+        if (project.Status != ProjectStatuses.Approved)
+            throw new ConflictException("Chỉ đề tài đã được duyệt mới có thể cập nhật bài nộp cuối kỳ");
         if (project.FinalStatus != null && FinalSubmissionStatuses.Locked.Contains(project.FinalStatus))
-            throw new ConflictException("Bài nộp đang chờ hoặc đã được xác nhận, không sửa file được");
+            throw new ConflictException("Bài nộp đang chờ hoặc đã được xác nhận, không sửa tệp được");
 
         return project;
     }
@@ -508,6 +512,8 @@ public class ProjectService : IProjectService
 
             await GetProjectForLeaderAsync(projectId, ct);
             var project = await _uow.Repository<Project>().Query().SingleAsync(p => p.ProjectId == projectId, ct);
+            if (project.Status != ProjectStatuses.Approved)
+                throw new ConflictException("Chỉ đề tài đã được duyệt mới có thể cập nhật bài nộp cuối kỳ");
             var oldKey = previousKey(project);
             change(project);
             project.UpdatedAt = DateTime.UtcNow;
