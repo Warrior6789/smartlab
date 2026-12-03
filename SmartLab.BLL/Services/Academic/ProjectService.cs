@@ -35,6 +35,12 @@ public class ProjectService : IProjectService
     /// <summary>Vietnam has no DST, so a fixed UTC+7 offset is exact.</summary>
     private static readonly TimeSpan VietnamUtcOffset = TimeSpan.FromHours(7);
 
+    private static readonly string[] UnreturnedBorrowStatuses =
+    {
+        BorrowRequestStatuses.Pending, BorrowRequestStatuses.Approved, BorrowRequestStatuses.Ready,
+        BorrowRequestStatuses.Borrowing, BorrowRequestStatuses.Overdue,
+    };
+
     private readonly IUnitOfWork _uow;
     private readonly ICurrentUserService _currentUser;
     private readonly IBorrowNotifier _notifier;
@@ -1036,6 +1042,15 @@ public class ProjectService : IProjectService
             throw new ForbiddenException("Chỉ giảng viên của lớp được xác nhận bài nộp này");
         if (project.FinalStatus != FinalSubmissionStatuses.Pending)
             throw new ConflictException("Bài nộp đã được xử lý hoặc chưa được nộp");
+
+        if (newStatus == FinalSubmissionStatuses.Accepted)
+        {
+            var openRequests = await _uow.Repository<BorrowRequest>().QueryNoTracking()
+                .CountAsync(r => r.ProjectId == projectId && UnreturnedBorrowStatuses.Contains(r.Status), ct);
+            if (openRequests > 0)
+                throw new ConflictException(
+                    $"Nhóm còn {openRequests} đơn mượn chưa trả xong (hoặc chưa nhận đồ). Nhóm cần trả hết linh kiện cho lab trước khi xác nhận bài nộp cuối kỳ");
+        }
 
         var now = DateTime.UtcNow;
         var updated = await _uow.Repository<Project>().Query()

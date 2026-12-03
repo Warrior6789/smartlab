@@ -66,7 +66,24 @@ public class TeamFormationService : ITeamFormationService
                 throw new ConflictException(
                     $"Đang có nhóm {largest} thành viên (tính cả lời mời đang chờ), số tối đa không được nhỏ hơn {largest}");
 
+            var smallestWithProject = await _uow.Repository<Team>().QueryNoTracking()
+                .Where(t => t.ClassId == classId && t.Project != null)
+                .Select(t => (int?)t.TeamMembers.Count(m => m.Status == TeamMemberStatuses.Accepted))
+                .OrderBy(n => n)
+                .FirstOrDefaultAsync(token);
+            if (smallestWithProject.HasValue && request.MinTeamSize > smallestWithProject.Value)
+                throw new ConflictException(
+                    $"Đang có nhóm {smallestWithProject.Value} thành viên đã đăng ký đề tài, số tối thiểu không được lớn hơn {smallestWithProject.Value}");
+
             var deadline = ToUtc(request.Deadline!.Value);
+            var semesterEnd = await _uow.Repository<Class>().QueryNoTracking()
+                .Where(c => c.ClassId == classId)
+                .Select(c => c.Semester.EndDate)
+                .FirstAsync(token);
+            var deadlineDay = DateOnly.FromDateTime(deadline.AddHours(7));
+            if (deadlineDay > semesterEnd)
+                throw new BadRequestException($"Hạn chót chọn nhóm không được sau ngày kết thúc học kỳ ({semesterEnd:dd/MM/yyyy})");
+
             var differs = cls.MinTeamSize != request.MinTeamSize || cls.MaxTeamSize != request.MaxTeamSize
                           || cls.TeamFormationDeadline != deadline;
             cls.MinTeamSize = request.MinTeamSize;
