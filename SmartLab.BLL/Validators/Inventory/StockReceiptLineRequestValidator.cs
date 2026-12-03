@@ -28,17 +28,17 @@ public class StockReceiptLineRequestValidator : AbstractValidator<StockReceiptLi
 
         RuleFor(x => x.UnitPrice)
             .GreaterThan(0).When(x => !x.IsGift)
-            .WithMessage("Hàng mua phải có đơn giá lớn hơn 0; hàng cho tặng / tài trợ thì đánh dấu isGift");
+            .WithMessage("Hàng mua phải có đơn giá lớn hơn 0; hàng cho tặng / tài trợ vui lòng đánh dấu mục Hàng cho tặng");
 
         RuleFor(x => x.UnitPrice)
             .Equal(0).When(x => x.IsGift)
             .WithMessage("Hàng cho tặng / tài trợ có đơn giá 0");
 
         RuleFor(x => x.Units)
-            .NotNull().WithMessage("Danh sách máy không được null");
+            .NotNull().WithMessage("Danh sách thiết bị không được để trống");
 
         RuleForEach(x => x.Units)
-            .NotNull().WithMessage("Thông tin từng cái không được null")
+            .NotNull().WithMessage("Thông tin từng thiết bị không được để trống")
             .SetValidator(new HighValueUnitRequestValidator());
     }
 }

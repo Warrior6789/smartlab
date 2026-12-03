@@ -412,7 +412,7 @@ public class TeamService : ITeamService
                 throw new BadRequestException("Không thể xóa trưởng nhóm");
             var member = team.TeamMembers.FirstOrDefault(m => m.StudentId == studentProfileId
                                                              && m.Status == TeamMemberStatuses.Accepted)
-                ?? throw new NotFoundException("Không tìm thấy thành viên Accepted trong nhóm");
+                ?? throw new NotFoundException("Không tìm thấy thành viên chính thức trong nhóm");
             await EnsureMembershipEditableAsync(teamId, ct);
             await TeamFormationGate.EnsureOpenForStudentsAsync(_uow, team.ClassId, ct);
             _uow.Repository<TeamMember>().Remove(member);
@@ -441,7 +441,7 @@ public class TeamService : ITeamService
             if (target is null || !await _uow.Repository<ClassStudent>().QueryNoTracking()
                     .AnyAsync(cs => cs.ClassId == team.ClassId && cs.StudentId == request.StudentProfileId
                                     && cs.Status == StudyingStatus, ct))
-                throw new BadRequestException("Trưởng nhóm mới phải là thành viên Accepted và đang Studying trong lớp");
+                throw new BadRequestException("Trưởng nhóm mới phải là thành viên chính thức và đang theo học trong lớp");
             if (!team.TeamMembers.Any(m => m.StudentId == team.LeaderId && m.Status == TeamMemberStatuses.Accepted))
                 throw new ConflictException("Dữ liệu trưởng nhóm hiện tại không nhất quán, vui lòng kiểm tra lại");
 
@@ -571,7 +571,7 @@ public class TeamService : ITeamService
                             cs.StudentId == studentId &&
                             cs.Status == StudyingStatus, ct);
         if (!isEnrolled)
-            throw new ForbiddenException("Sinh viên không thuộc lớp hoặc không còn ở trạng thái Studying");
+            throw new ForbiddenException("Sinh viên không thuộc lớp hoặc không còn đang theo học trong lớp");
     }
 
     private async Task<bool> HasActiveTeamAssociationAsync(

@@ -764,7 +764,7 @@ public class StockReceiptService : IStockReceiptService
             if (group.Count() == 1)
                 problems.Add(group.Key);
             else
-                problems.Add($"{group.Key} ({group.Count()} con)");
+                problems.Add($"{group.Key} ({group.Count()} thiết bị)");
         }
 
         if (problems.Count > 0)
@@ -792,14 +792,25 @@ public class StockReceiptService : IStockReceiptService
     {
         var label = componentCode;
         if (serialNumber != null)
-            label = $"{componentCode} serial {serialNumber}";
+            label = $"{componentCode} số sê-ri {serialNumber}";
 
         if (status != ComponentItemStatuses.Available)
-            return $"{label}: đang ở trạng thái {status}";
+            return $"{label}: đang ở trạng thái {UnitStatusLabel(status)}";
         if (wasUsed)
             return $"{label}: đã từng được mượn hoặc báo lỗi";
         return null;
     }
+
+    private static string UnitStatusLabel(string status) => status switch
+    {
+        "Available" => "đang trong kho",
+        "Borrowed" => "đang được mượn",
+        "Damaged" or "Broken" => "đang hư hỏng",
+        "Lost" => "đã báo mất",
+        "Retired" => "đã thanh lý",
+        "Maintenance" => "đang bảo trì",
+        _ => status,
+    };
 
     /// <summary>
     /// Subtracts the CONSUMABLE quantities. The SQL re-checks the stock, so a change made after <see cref="EnsureCanTakeOutAsync"/> gives 409.

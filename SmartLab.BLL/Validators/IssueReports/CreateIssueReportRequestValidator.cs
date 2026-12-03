@@ -50,7 +50,7 @@ public class CreateIssueReportRequestValidator : AbstractValidator<CreateIssueRe
         RuleFor(x => x.Replace)
             .Equal(false)
             .When(x => IssueTypes.Normalize(x.IssueType) == IssueTypes.Lost)
-            .WithMessage("Thiết bị bị mất thì không đổi con khác");
+            .WithMessage("Thiết bị bị mất thì không đổi thiết bị khác");
 
         When(x => x.Image is not null, () =>
         {
@@ -62,9 +62,9 @@ public class CreateIssueReportRequestValidator : AbstractValidator<CreateIssueRe
                 .Must(HaveAllowedExtension)
                 .WithMessage("Ảnh minh chứng phải có định dạng JPG, JPEG, PNG hoặc WEBP")
                 .Must(HaveMatchingContentType)
-                .WithMessage("MIME type của ảnh minh chứng không khớp định dạng file")
+                .WithMessage("Định dạng tệp ảnh minh chứng không hợp lệ")
                 .MustAsync(HaveValidSignatureAsync)
-                .WithMessage("Nội dung ảnh minh chứng không khớp định dạng file");
+                .WithMessage("Nội dung ảnh minh chứng không khớp định dạng tệp");
         });
     }
 

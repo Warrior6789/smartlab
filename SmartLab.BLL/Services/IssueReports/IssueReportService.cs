@@ -112,7 +112,7 @@ public class IssueReportService : IIssueReportService
         var item = await FindItemAsync(request.ComponentItemId, request.ItemCode, ct);
         var activeBorrowItem = await EnsureCanReportAsync(item, userId, ct);
         if (request.Replace && activeBorrowItem is null)
-            throw new BadRequestException("Chỉ đổi con khác khi thiết bị đang được mượn");
+            throw new BadRequestException("Chỉ đổi thiết bị khác khi thiết bị đang được mượn");
 
         var image = await UploadImageAsync(request, ct);
         Guid reportId;
@@ -445,8 +445,19 @@ public class IssueReportService : IIssueReportService
             throw new BadRequestException("Chỉ thiết bị Tái sử dụng hoặc Giá trị cao mới được báo sự cố");
 
         if (item.Status is not (ComponentItemAvailable or ComponentItemBorrowed))
-            throw new BadRequestException($"Thiết bị đang ở trạng thái {item.Status}, không ghi nhận sự cố được");
+            throw new BadRequestException($"Thiết bị đang ở trạng thái {ItemStatusLabel(item.Status)}, không ghi nhận sự cố được");
     }
+
+    private static string ItemStatusLabel(string status) => status switch
+    {
+        "Available" => "đang trong tủ",
+        "Borrowed" => "đang được mượn",
+        "Damaged" or "Broken" => "đang hư hỏng",
+        "Lost" => "đã báo mất",
+        "Retired" => "đã thanh lý",
+        "Maintenance" => "đang bảo trì",
+        _ => status,
+    };
 
     private async Task<BorrowItem?> ResolveActiveBorrowItemAsync(ComponentItem item, CancellationToken ct)
     {
@@ -475,7 +486,7 @@ public class IssueReportService : IIssueReportService
         {
             1 => matches[0],
             0 => throw new ConflictException(
-                "Linh kiện đang Borrowed nhưng không tìm thấy dòng mượn đang hoạt động"),
+                "Linh kiện đang được mượn nhưng không tìm thấy dòng mượn đang hoạt động"),
             _ => throw new ConflictException(
                 "Linh kiện đang có nhiều dòng mượn hoạt động, không thể xác định báo cáo sự cố"),
         };
@@ -488,7 +499,7 @@ public class IssueReportService : IIssueReportService
         CancellationToken ct)
     {
         if (!_currentUser.HasPermission(PermissionCodes.IssueResolve))
-            throw new ForbiddenException("Bạn không có quyền ISSUE_RESOLVE");
+            throw new ForbiddenException("Bạn không có quyền xử lý sự cố");
 
         if (_currentUser.IsInRole(RoleNames.Admin))
             return;
@@ -517,7 +528,7 @@ public class IssueReportService : IIssueReportService
     private async Task EnsureCanResolveAsync(IssueReport report, Guid userId, CancellationToken ct)
     {
         if (!_currentUser.HasPermission(PermissionCodes.IssueResolve))
-            throw new ForbiddenException("Bạn không có quyền ISSUE_RESOLVE");
+            throw new ForbiddenException("Bạn không có quyền xử lý sự cố");
 
         if (_currentUser.IsInRole(RoleNames.Admin))
             return;
@@ -526,7 +537,7 @@ public class IssueReportService : IIssueReportService
             await IsAssignedToRoomAsync(report.ComponentItem.Cabinet.RoomId, userId, ct))
             return;
 
-        throw new ForbiddenException("Chỉ LabStaff phụ trách đúng lab hoặc Admin mới được xử lý sự cố");
+        throw new ForbiddenException("Chỉ nhân viên phòng lab phụ trách đúng lab hoặc quản trị viên mới được xử lý sự cố");
     }
 
     private void EnsureCanCancel(IssueReport report, Guid userId)
@@ -540,14 +551,14 @@ public class IssueReportService : IIssueReportService
     private static void EnsureOpenReport(IssueReport report)
     {
         if (report.Status != IssueReportStatuses.Open)
-            throw new ConflictException("Chỉ báo cáo đang ở trạng thái Open mới được xử lý");
+            throw new ConflictException("Chỉ báo cáo đang mở mới được xử lý");
     }
 
     private static void EnsureCanResolveDirectly(IssueReport report, string result)
     {
         if (result == IssueReportStatuses.Confirmed && report.BorrowItemId.HasValue)
             throw new ConflictException(
-                "Báo cáo gắn dòng mượn phải được xác nhận trong quy trình nhận trả của Borrowing");
+                "Báo cáo gắn dòng mượn phải được xác nhận trong quy trình nhận trả linh kiện");
     }
 
     private static void EnsureConsistentItemState(IssueReport report)
@@ -556,7 +567,7 @@ public class IssueReportService : IIssueReportService
         {
             if (report.ComponentItem.Status != ComponentItemAvailable)
                 throw new ConflictException(
-                    "Báo cáo tại tủ yêu cầu linh kiện còn Available nhưng trạng thái hiện tại đã thay đổi");
+                    "Báo cáo tại tủ yêu cầu linh kiện còn trong kho nhưng trạng thái hiện tại đã thay đổi");
 
             return;
         }
@@ -579,7 +590,7 @@ public class IssueReportService : IIssueReportService
             borrowItem.Status != BorrowItemIssued || borrowItem.ReturnedAt is not null ||
             borrowItem.BorrowRequest.Status is not (BorrowRequestBorrowing or BorrowRequestOverdue) ||
             borrowItem.BorrowRequest.ReturnedAt is not null)
-            throw new ConflictException("Dòng mượn liên kết không còn ở trạng thái hoạt động hoặc đã trả Good hợp lệ");
+            throw new ConflictException("Dòng mượn liên kết không còn ở trạng thái hoạt động hoặc đã trả bình thường hợp lệ");
     }
 
     private async Task<IssueReportDetailResponse> LoadDetailAsync(
