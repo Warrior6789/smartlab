@@ -14,10 +14,5 @@ public partial class AppDbContext
         modelBuilder.Entity<AuditLog>()
             .Property(e => e.IsSuccess)
             .ValueGeneratedNever();
-
-        modelBuilder.Entity<ComponentSpec>().Ignore(e => e.IsAiExtracted);
-        modelBuilder.Entity<ComponentImage>().Ignore(e => e.UploadedByNavigation);
-        modelBuilder.Entity<User>().Ignore(e => e.ComponentImages);
-        modelBuilder.Entity<ComponentImage>().Ignore(e => e.UploadedBy);
     }
 }

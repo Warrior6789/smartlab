@@ -15,7 +15,5 @@ public partial class ComponentSpec
 
     public string? Unit { get; set; }
 
-    public bool IsAiExtracted { get; set; }
-
     public virtual Component Component { get; set; } = null!;
 }

@@ -571,16 +571,10 @@ public partial class AppDbContext : DbContext
             entity.Property(e => e.StorageKey)
                 .HasMaxLength(255)
                 .HasColumnName("storage_key");
-            entity.Property(e => e.UploadedBy).HasColumnName("uploaded_by");
 
             entity.HasOne(d => d.Component).WithMany(p => p.ComponentImages)
                 .HasForeignKey(d => d.ComponentId)
                 .HasConstraintName("component_images_component_id_fkey");
-
-            entity.HasOne(d => d.UploadedByNavigation).WithMany(p => p.ComponentImages)
-                .HasForeignKey(d => d.UploadedBy)
-                .OnDelete(DeleteBehavior.ClientSetNull)
-                .HasConstraintName("component_images_uploaded_by_fkey");
         });
 
         modelBuilder.Entity<ComponentItem>(entity =>
@@ -664,9 +658,6 @@ public partial class AppDbContext : DbContext
                 .HasDefaultValueSql("gen_random_uuid()")
                 .HasColumnName("spec_id");
             entity.Property(e => e.ComponentId).HasColumnName("component_id");
-            entity.Property(e => e.IsAiExtracted)
-                .HasDefaultValue(false)
-                .HasColumnName("is_ai_extracted");
             entity.Property(e => e.SpecKey)
                 .HasMaxLength(100)
                 .HasColumnName("spec_key");

@@ -45,8 +45,6 @@ public partial class User
 
     public virtual ICollection<BorrowReturnSlip> BorrowReturnSlipReviewedByNavigations { get; set; } = new List<BorrowReturnSlip>();
 
-    public virtual ICollection<ComponentImage> ComponentImages { get; set; } = new List<ComponentImage>();
-
     public virtual ICollection<ComponentTutorial> ComponentTutorials { get; set; } = new List<ComponentTutorial>();
 
     public virtual InstructorProfile? InstructorProfile { get; set; }
