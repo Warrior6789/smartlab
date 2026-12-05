@@ -18,7 +18,6 @@ namespace SmartLab.BLL.Services.Identity;
 
 public class AccountActivationService : IAccountActivationService
 {
-    private const string InvalidLinkMessage = "Link kích hoạt không đúng hoặc đã hết hạn, vui lòng nhờ Admin gửi lại email";
     private const int TokenBytes = 32;
     private static readonly TimeSpan LinkLifetime = TimeSpan.FromDays(7);
     private static readonly TimeSpan ResendCooldown = TimeSpan.FromSeconds(60);
@@ -44,15 +43,14 @@ public class AccountActivationService : IAccountActivationService
         _web = web.Value;
     }
 
-    public string Prepare(User user)
+    public void Prepare(User user)
     {
         var token = GenerateToken();
         user.IsActive = false;
         user.VerificationCodes.Add(NewCode(token, DateTime.UtcNow));
-        return token;
     }
 
-    public Task SendEmailAsync(User user, string password, string token, CancellationToken ct = default)
+    public Task SendEmailAsync(User user, string password, CancellationToken ct = default)
     {
         var loginUrl = $"{_web.BaseUrl.TrimEnd('/')}/login";
         var body =
@@ -66,51 +64,6 @@ public class AccountActivationService : IAccountActivationService
             "<p>Bạn có thể đổi mật khẩu trong trang cá nhân sau khi đăng nhập.</p>";
 
         return _email.SendAsync(user.Email, "SmartLab - Tài khoản của bạn", body, ct);
-    }
-
-    public async Task<ActivateAccountResponse> ActivateAsync(ActivateAccountRequest request, CancellationToken ct = default)
-    {
-        var hash = HashToken(request.Token.Trim());
-        var link = await _uow.Repository<VerificationCode>().QueryNoTracking()
-                       .Where(c => c.Purpose == VerificationPurposes.EmailVerification && c.CodeHash == hash)
-                       .Select(c => new { c.VerificationCodeId, c.UserId, c.UsedAt, c.User.Username, c.User.FullName, c.User.IsActive })
-                       .FirstOrDefaultAsync(ct)
-                   ?? throw new BadRequestException(InvalidLinkMessage);
-
-        var response = new ActivateAccountResponse { Username = link.Username, FullName = link.FullName };
-        if (link.UsedAt != null && link.IsActive)
-            return response;
-
-        var now = DateTime.UtcNow;
-        await using (var tx = await _uow.BeginTransactionAsync(ct))
-        {
-            await LockUserAsync(link.UserId, ct);
-
-            var used = await _uow.Repository<VerificationCode>().Query()
-                .Where(c => c.VerificationCodeId == link.VerificationCodeId && c.UsedAt == null && c.ExpiresAt > now)
-                .ExecuteUpdateAsync(s => s.SetProperty(c => c.UsedAt, now), ct);
-            if (used == 0)
-            {
-                var activatedMeanwhile = await _uow.Repository<User>().QueryNoTracking()
-                    .AnyAsync(u => u.UserId == link.UserId && u.IsActive, ct);
-                if (activatedMeanwhile)
-                    return response;
-
-                throw new BadRequestException(InvalidLinkMessage);
-            }
-
-            await _uow.Repository<User>().Query()
-                .Where(u => u.UserId == link.UserId)
-                .ExecuteUpdateAsync(s => s
-                    .SetProperty(u => u.IsActive, true)
-                    .SetProperty(u => u.UpdatedAt, now), ct);
-            await tx.CommitAsync(ct);
-        }
-
-        _sessionChecker.Forget(link.UserId);
-        await _broadcaster.AccountChangedAsync(link.UserId);
-
-        return response;
     }
 
     public async Task ResendAsync(Guid userId, CancellationToken ct = default)
@@ -149,7 +102,7 @@ public class AccountActivationService : IAccountActivationService
             await tx.CommitAsync(ct);
         }
 
-        await SendEmailAsync(user, password, token, ct);
+        await SendEmailAsync(user, password, ct);
     }
 
     public async Task ActivateByAdminAsync(Guid userId, ActivateUserRequest request, CancellationToken ct = default)

@@ -1,4 +1,4 @@
-using SmartLab.BLL.Interfaces.Notifications;
+﻿using SmartLab.BLL.Interfaces.Notifications;
 using ClosedXML.Excel;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -73,7 +73,6 @@ public class ClassRosterService : IClassRosterService
         public User? User { get; init; }
         public StudentProfile? Student { get; init; }
         public string? Password { get; init; }
-        public string? ActivationToken { get; init; }
         public bool ActivationPending { get; init; }
 
         public static RosterRowOutcome Fail(string error) => new() { Error = error };
@@ -94,7 +93,7 @@ public class ClassRosterService : IClassRosterService
         var seenCodes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var seenEmails = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        var newAccounts = new List<(User User, string Password, string Token)>();
+        var newAccounts = new List<(User User, string Password)>();
         var enrolled = new List<(ImportRosterRowResult Line, User User)>();
         var alreadyInClass = 0;
 
@@ -156,7 +155,7 @@ public class ClassRosterService : IClassRosterService
 
             if (outcome.Password != null)
             {
-                newAccounts.Add((outcome.User!, outcome.Password, outcome.ActivationToken!));
+                newAccounts.Add((outcome.User!, outcome.Password));
                 result.CreatedUsers++;
                 line.Outcome = RosterRowOutcomes.NewAccount;
                 line.Message = "Đã tạo tài khoản và gửi email kích hoạt";
@@ -187,8 +186,8 @@ public class ClassRosterService : IClassRosterService
         foreach (var (line, user) in enrolled)
             line.UserId = user.UserId;
 
-        foreach (var (account, password, token) in newAccounts)
-            await _activation.SendEmailAsync(account, password, token, ct);
+        foreach (var (account, password) in newAccounts)
+            await _activation.SendEmailAsync(account, password, ct);
 
         return result;
     }
@@ -245,7 +244,7 @@ public class ClassRosterService : IClassRosterService
         }
 
         if (outcome.Password != null)
-            await _activation.SendEmailAsync(outcome.User!, outcome.Password, outcome.ActivationToken!, ct);
+            await _activation.SendEmailAsync(outcome.User!, outcome.Password, ct);
 
         return await GetClassStudentAsync(classId, outcome.Student!.StudentProfileId, ct);
     }
@@ -381,7 +380,7 @@ public class ClassRosterService : IClassRosterService
                 Status = ClassStudentStatuses.Studying,
             });
 
-            var token = _activation.Prepare(user);
+            _activation.Prepare(user);
             await _uow.Repository<User>().AddAsync(user, ct);
             batch.Studying++;
             return new RosterRowOutcome
@@ -389,7 +388,6 @@ public class ClassRosterService : IClassRosterService
                 User = user,
                 Student = user.StudentProfile,
                 Password = password,
-                ActivationToken = token,
                 ActivationPending = true,
             };
         }
@@ -544,14 +542,14 @@ public class ClassRosterService : IClassRosterService
             };
             user.UserRoles.Add(new UserRole { RoleId = lecturerRole.RoleId, AssignedAt = now });
 
-            var token = _activation.Prepare(user);
+            _activation.Prepare(user);
             await _uow.Repository<User>().AddAsync(user, ct);
             await _uow.SaveChangesAsync(ct);
 
             instructorProfile = user.InstructorProfile!;
             accountCreated = true;
 
-            await _activation.SendEmailAsync(user, password, token, ct);
+            await _activation.SendEmailAsync(user, password, ct);
         }
         else
         {
