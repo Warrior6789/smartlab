@@ -17,7 +17,5 @@ public partial class ComponentSpec
 
     public bool IsAiExtracted { get; set; }
 
-    public decimal? ConfidenceScore { get; set; }
-
     public virtual Component Component { get; set; } = null!;
 }

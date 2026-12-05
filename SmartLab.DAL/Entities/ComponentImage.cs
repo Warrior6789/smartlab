@@ -15,8 +15,6 @@ public partial class ComponentImage
 
     public bool IsPrimary { get; set; }
 
-    public string? AnnotationUrl { get; set; }
-
     public Guid UploadedBy { get; set; }
 
     public DateTime CreatedAt { get; set; }

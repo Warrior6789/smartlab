@@ -459,11 +459,6 @@ public partial class AppDbContext : DbContext
             entity.Property(e => e.MinTeamSize).HasColumnName("min_team_size");
             entity.Property(e => e.SemesterId).HasColumnName("semester_id");
             entity.Property(e => e.TeamFormationDeadline).HasColumnName("team_formation_deadline");
-            entity.Property(e => e.TeamFormationOpenedAt).HasColumnName("team_formation_opened_at");
-            entity.Property(e => e.TeamFormationStatus)
-                .HasMaxLength(20)
-                .HasDefaultValueSql("'NotStarted'::character varying")
-                .HasColumnName("team_formation_status");
 
             entity.HasOne(d => d.Course).WithMany(p => p.Classes)
                 .HasForeignKey(d => d.CourseId)
@@ -594,9 +589,6 @@ public partial class AppDbContext : DbContext
             entity.Property(e => e.ImageId)
                 .HasDefaultValueSql("gen_random_uuid()")
                 .HasColumnName("image_id");
-            entity.Property(e => e.AnnotationUrl)
-                .HasMaxLength(500)
-                .HasColumnName("annotation_url");
             entity.Property(e => e.ComponentId).HasColumnName("component_id");
             entity.Property(e => e.CreatedAt)
                 .HasDefaultValueSql("now()")
@@ -706,9 +698,6 @@ public partial class AppDbContext : DbContext
                 .HasDefaultValueSql("gen_random_uuid()")
                 .HasColumnName("spec_id");
             entity.Property(e => e.ComponentId).HasColumnName("component_id");
-            entity.Property(e => e.ConfidenceScore)
-                .HasPrecision(5, 2)
-                .HasColumnName("confidence_score");
             entity.Property(e => e.IsAiExtracted)
                 .HasDefaultValue(false)
                 .HasColumnName("is_ai_extracted");
