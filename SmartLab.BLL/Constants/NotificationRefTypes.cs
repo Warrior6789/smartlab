@@ -5,7 +5,6 @@ public static class NotificationRefTypes
 {
     public const string BorrowRequest = "BorrowRequest";
     public const string BorrowApproval = "BorrowApproval";
-    public const string BorrowExtension = "BorrowExtension";
     public const string Project = "Project";
 
     /// <summary>A return slip (ref_id is the slip id): opens the slip page.</summary>

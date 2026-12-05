@@ -50,34 +50,6 @@ public class ChangeBroadcaster : IChangeBroadcaster
         }
     }
 
-    public async Task BorrowExtensionChangedAsync(Guid extensionId)
-    {
-        Guid? borrowRequestId = null;
-        try
-        {
-            borrowRequestId = await _uow.Repository<BorrowExtension>().QueryNoTracking()
-                .Where(e => e.ExtensionId == extensionId)
-                .Select(e => (Guid?)e.BorrowRequestId)
-                .FirstOrDefaultAsync();
-            if (borrowRequestId == null)
-                return;
-
-            var request = await LoadRequestAsync(borrowRequestId.Value);
-            if (request == null)
-                return;
-
-            var userIds = await RequestUserIdsAsync(request);
-            await PushAsync(userIds, StaffPermissions, RealtimeEntities.BorrowExtension, extensionId);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Could not broadcast change of borrow extension {ExtensionId}", extensionId);
-        }
-
-        if (borrowRequestId != null)
-            await BorrowRequestChangedAsync(borrowRequestId.Value);
-    }
-
     public async Task ProjectChangedAsync(Guid projectId)
     {
         try

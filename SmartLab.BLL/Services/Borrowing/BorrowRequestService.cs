@@ -232,27 +232,6 @@ public class BorrowRequestService : IBorrowRequestService
                                DecidedAt = a.DecidedAt,
                            })
                            .ToList(),
-                       Extensions = r.BorrowExtensions
-                           .OrderBy(e => e.CreatedAt)
-                           .Select(e => new BorrowExtensionResponse
-                           {
-                               ExtensionId = e.ExtensionId,
-                               BorrowRequestId = e.BorrowRequestId,
-                               RequestCode = r.RequestCode,
-                               RequesterName = r.Requester.FullName,
-                               ClassCode = r.Class != null ? r.Class.ClassCode : null,
-                               ProjectTitle = r.Project != null ? r.Project.Title : null,
-                               OldDueDate = e.OldDueDate,
-                               NewDueDate = e.NewDueDate,
-                               Reason = e.Reason,
-                               Status = e.Status,
-                               ReviewedBy = e.ReviewedBy,
-                               ReviewedByName = e.ReviewedByNavigation != null ? e.ReviewedByNavigation.FullName : null,
-                               ReviewComment = e.ReviewComment,
-                               CreatedAt = e.CreatedAt,
-                               ReviewedAt = e.ReviewedAt,
-                           })
-                           .ToList(),
                        ReturnSlips = r.BorrowReturnSlips
                            .OrderByDescending(s => s.CreatedAt).ThenBy(s => s.ReturnSlipId)
                            .Select(s => new ReturnSlipSummaryResponse
@@ -1280,8 +1259,8 @@ public class BorrowRequestService : IBorrowRequestService
     }
 
     /// <summary>
-    /// Once no line is Issued and no replacement is Pending, the request becomes Returned and its Pending extensions are
-    /// rejected. Return slips with nothing left out are closed first. Call inside the caller's transaction after saving the
+    /// Once no line is Issued and no replacement is Pending, the request becomes Returned.
+    /// Return slips with nothing left out are closed first. Call inside the caller's transaction after saving the
     /// line changes.
     /// </summary>
     private async Task CloseWhenAllBackAsync(Guid borrowRequestId, DateTime now, CancellationToken ct)
@@ -1299,13 +1278,6 @@ public class BorrowRequestService : IBorrowRequestService
             .ExecuteUpdateAsync(s => s
                 .SetProperty(r => r.Status, BorrowRequestStatuses.Returned)
                 .SetProperty(r => r.ReturnedAt, now), ct);
-
-        await _uow.Repository<BorrowExtension>().Query()
-            .Where(e => e.BorrowRequestId == borrowRequestId && e.Status == BorrowExtensionStatuses.Pending)
-            .ExecuteUpdateAsync(s => s
-                .SetProperty(e => e.Status, BorrowExtensionStatuses.Rejected)
-                .SetProperty(e => e.ReviewComment, "Đã trả hết đồ, không cần gia hạn")
-                .SetProperty(e => e.ReviewedAt, now), ct);
     }
 
     /// <summary>

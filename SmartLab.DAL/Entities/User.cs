@@ -35,8 +35,6 @@ public partial class User
 
     public virtual ICollection<BorrowApproval> BorrowApprovals { get; set; } = new List<BorrowApproval>();
 
-    public virtual ICollection<BorrowExtension> BorrowExtensions { get; set; } = new List<BorrowExtension>();
-
     public virtual ICollection<BorrowHandoverPhoto> BorrowHandoverPhotos { get; set; } = new List<BorrowHandoverPhoto>();
 
     public virtual ICollection<BorrowRequest> BorrowRequests { get; set; } = new List<BorrowRequest>();

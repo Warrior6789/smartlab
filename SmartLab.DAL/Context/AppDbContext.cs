@@ -16,8 +16,6 @@ public partial class AppDbContext : DbContext
 
     public virtual DbSet<BorrowApproval> BorrowApprovals { get; set; }
 
-    public virtual DbSet<BorrowExtension> BorrowExtensions { get; set; }
-
     public virtual DbSet<BorrowHandoverPhoto> BorrowHandoverPhotos { get; set; }
 
     public virtual DbSet<BorrowItem> BorrowItems { get; set; }
@@ -191,43 +189,6 @@ public partial class AppDbContext : DbContext
             entity.HasOne(d => d.BorrowRequest).WithMany(p => p.BorrowApprovals)
                 .HasForeignKey(d => d.BorrowRequestId)
                 .HasConstraintName("borrow_approvals_borrow_request_id_fkey");
-        });
-
-        modelBuilder.Entity<BorrowExtension>(entity =>
-        {
-            entity.HasKey(e => e.ExtensionId).HasName("borrow_extensions_pkey");
-
-            entity.ToTable("borrow_extensions");
-
-            entity.Property(e => e.ExtensionId)
-                .HasDefaultValueSql("gen_random_uuid()")
-                .HasColumnName("extension_id");
-            entity.Property(e => e.BorrowRequestId).HasColumnName("borrow_request_id");
-            entity.Property(e => e.CreatedAt)
-                .HasDefaultValueSql("now()")
-                .HasColumnName("created_at");
-            entity.Property(e => e.NewDueDate).HasColumnName("new_due_date");
-            entity.Property(e => e.OldDueDate).HasColumnName("old_due_date");
-            entity.Property(e => e.Reason)
-                .HasMaxLength(500)
-                .HasColumnName("reason");
-            entity.Property(e => e.ReviewComment)
-                .HasMaxLength(500)
-                .HasColumnName("review_comment");
-            entity.Property(e => e.ReviewedAt).HasColumnName("reviewed_at");
-            entity.Property(e => e.ReviewedBy).HasColumnName("reviewed_by");
-            entity.Property(e => e.Status)
-                .HasMaxLength(20)
-                .HasDefaultValueSql("'Pending'::character varying")
-                .HasColumnName("status");
-
-            entity.HasOne(d => d.BorrowRequest).WithMany(p => p.BorrowExtensions)
-                .HasForeignKey(d => d.BorrowRequestId)
-                .HasConstraintName("borrow_extensions_borrow_request_id_fkey");
-
-            entity.HasOne(d => d.ReviewedByNavigation).WithMany(p => p.BorrowExtensions)
-                .HasForeignKey(d => d.ReviewedBy)
-                .HasConstraintName("borrow_extensions_reviewed_by_fkey");
         });
 
         modelBuilder.Entity<BorrowHandoverPhoto>(entity =>

@@ -92,10 +92,4 @@ public interface IBorrowNotifier
 
     /// <summary>The goods of an approved return slip must be brought tomorrow.</summary>
     Task ReturnSlipTomorrowAsync(Guid returnSlipId, CancellationToken ct = default);
-
-    /// <summary>The borrower asked to extend the due date: tells the lecturer of the class.</summary>
-    Task ExtensionRequestedAsync(Guid extensionId, CancellationToken ct = default);
-
-    /// <summary>The lecturer approved (new due date) or rejected (reason) an extension: tells the borrower.</summary>
-    Task ExtensionReviewedAsync(Guid extensionId, CancellationToken ct = default);
 }

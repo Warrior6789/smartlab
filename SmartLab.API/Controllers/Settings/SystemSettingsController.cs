@@ -20,7 +20,7 @@ public class SystemSettingsController : ControllerBase
         _settingService = settingService;
     }
 
-    /// <summary>Các cài đặt hệ thống Admin được sửa (lab nhận đồ, số ngày mượn, gia hạn, giờ nhắc).</summary>
+    /// <summary>Các cài đặt hệ thống Admin được sửa (số ngày mượn, mượn thêm, giờ nhắc, sĩ số lớp).</summary>
     [HttpGet]
     [ProducesResponseType(typeof(ApiResponse<IReadOnlyList<SystemSettingResponse>>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status403Forbidden)]
