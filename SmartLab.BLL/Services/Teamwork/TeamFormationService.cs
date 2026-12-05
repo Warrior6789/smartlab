@@ -634,10 +634,8 @@ public class TeamFormationService : ITeamFormationService
         {
             ClassId = cls.ClassId,
             ClassCode = cls.ClassCode,
-            Status = cls.TeamFormationStatus,
             MinTeamSize = cls.MinTeamSize,
             MaxTeamSize = cls.MaxTeamSize,
-            OpenedAt = cls.TeamFormationOpenedAt,
             Deadline = cls.TeamFormationDeadline,
             StudentsCanChangeTeams = cls.MinTeamSize != null && cls.MaxTeamSize != null && !TeamFormationGate.IsClosed(cls),
             SuggestedSizes = suggestedSizes,
@@ -679,7 +677,7 @@ public class TeamFormationService : ITeamFormationService
     {
         await _uow.Repository<Class>().Query()
             .Where(c => c.ClassId == classId)
-            .ExecuteUpdateAsync(s => s.SetProperty(c => c.TeamFormationStatus, c => c.TeamFormationStatus), ct);
+            .ExecuteUpdateAsync(s => s.SetProperty(c => c.MaxStudents, c => c.MaxStudents), ct);
         return await _uow.Repository<Class>().Query().FirstOrDefaultAsync(c => c.ClassId == classId, ct)
                ?? throw new NotFoundException("Lớp học", classId);
     }

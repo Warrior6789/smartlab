@@ -14,5 +14,10 @@ public partial class AppDbContext
         modelBuilder.Entity<AuditLog>()
             .Property(e => e.IsSuccess)
             .ValueGeneratedNever();
+
+        modelBuilder.Entity<Class>().Ignore(e => e.TeamFormationStatus);
+        modelBuilder.Entity<Class>().Ignore(e => e.TeamFormationOpenedAt);
+        modelBuilder.Entity<ComponentImage>().Ignore(e => e.AnnotationUrl);
+        modelBuilder.Entity<ComponentSpec>().Ignore(e => e.ConfidenceScore);
     }
 }

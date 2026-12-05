@@ -12,7 +12,6 @@ public static class TeamMappings
         var pending = team.TeamMembers.Count(tm => tm.Status == TeamMemberStatuses.Pending);
         var cls = team.Class;
         var response = ToResponseCore(team);
-        response.TeamFormationStatus = cls.TeamFormationStatus;
         response.MinTeamSize = cls.MinTeamSize;
         response.MaxTeamSize = cls.MaxTeamSize;
         response.MemberCount = accepted;

@@ -14,7 +14,6 @@ public class TeamResponse
     public DateTime? LeaderTransferRequestedAt { get; set; }
     /// <summary>No Pending invitation and at least MinTeamSize Accepted members (when the lecturer set one).</summary>
     public bool IsReadyForProject { get; set; }
-    public string TeamFormationStatus { get; set; } = string.Empty;
     public int? MinTeamSize { get; set; }
     public int? MaxTeamSize { get; set; }
     /// <summary>Accepted members, leader included.</summary>

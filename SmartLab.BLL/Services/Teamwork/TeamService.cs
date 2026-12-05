@@ -593,18 +593,6 @@ public class TeamService : ITeamService
                             (!excludedTeamId.HasValue || tm.TeamId != excludedTeamId.Value), ct);
     }
 
-    private async Task<Team> GetTeamForLeaderAsync(Guid teamId, Guid studentId, CancellationToken ct)
-    {
-        var team = await _uow.Repository<Team>().Query()
-                       .FirstOrDefaultAsync(t => t.TeamId == teamId, ct)
-                   ?? throw new NotFoundException("Không tìm thấy nhóm");
-
-        if (team.LeaderId != studentId)
-            throw new ForbiddenException("Chỉ trưởng nhóm mới được thực hiện thao tác này");
-
-        return team;
-    }
-
     private async Task<Team> LoadTeamAsync(Guid teamId, CancellationToken ct)
         => await _uow.Repository<Team>().QueryNoTracking()
                .Include(t => t.Class)
