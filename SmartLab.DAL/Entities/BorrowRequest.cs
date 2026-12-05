@@ -39,8 +39,6 @@ public partial class BorrowRequest
 
     public string? ReviewComment { get; set; }
 
-    public virtual ICollection<BorrowApproval> BorrowApprovals { get; set; } = new List<BorrowApproval>();
-
     public virtual ICollection<BorrowHandoverPhoto> BorrowHandoverPhotos { get; set; } = new List<BorrowHandoverPhoto>();
 
     public virtual ICollection<BorrowItem> BorrowItems { get; set; } = new List<BorrowItem>();

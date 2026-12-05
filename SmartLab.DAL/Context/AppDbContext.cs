@@ -14,8 +14,6 @@ public partial class AppDbContext : DbContext
 
     public virtual DbSet<AuditLog> AuditLogs { get; set; }
 
-    public virtual DbSet<BorrowApproval> BorrowApprovals { get; set; }
-
     public virtual DbSet<BorrowHandoverPhoto> BorrowHandoverPhotos { get; set; }
 
     public virtual DbSet<BorrowItem> BorrowItems { get; set; }
@@ -148,47 +146,6 @@ public partial class AppDbContext : DbContext
                 .HasForeignKey(d => d.UserId)
                 .OnDelete(DeleteBehavior.SetNull)
                 .HasConstraintName("audit_logs_user_id_fkey");
-        });
-
-        modelBuilder.Entity<BorrowApproval>(entity =>
-        {
-            entity.HasKey(e => e.ApprovalId).HasName("borrow_approvals_pkey");
-
-            entity.ToTable("borrow_approvals");
-
-            entity.HasIndex(e => new { e.BorrowRequestId, e.StepNo }, "borrow_approvals_borrow_request_id_step_no_key").IsUnique();
-
-            entity.HasIndex(e => new { e.ApproverId, e.Status }, "ix_borrow_approvals_approver_status");
-
-            entity.Property(e => e.ApprovalId)
-                .HasDefaultValueSql("gen_random_uuid()")
-                .HasColumnName("approval_id");
-            entity.Property(e => e.ApproverId).HasColumnName("approver_id");
-            entity.Property(e => e.ApproverRole)
-                .HasMaxLength(30)
-                .HasColumnName("approver_role");
-            entity.Property(e => e.BorrowRequestId).HasColumnName("borrow_request_id");
-            entity.Property(e => e.Comment)
-                .HasMaxLength(255)
-                .HasColumnName("comment");
-            entity.Property(e => e.CreatedAt)
-                .HasDefaultValueSql("now()")
-                .HasColumnName("created_at");
-            entity.Property(e => e.DecidedAt).HasColumnName("decided_at");
-            entity.Property(e => e.Status)
-                .HasMaxLength(20)
-                .HasDefaultValueSql("'Pending'::character varying")
-                .HasColumnName("status");
-            entity.Property(e => e.StepNo).HasColumnName("step_no");
-
-            entity.HasOne(d => d.Approver).WithMany(p => p.BorrowApprovals)
-                .HasForeignKey(d => d.ApproverId)
-                .OnDelete(DeleteBehavior.ClientSetNull)
-                .HasConstraintName("borrow_approvals_approver_id_fkey");
-
-            entity.HasOne(d => d.BorrowRequest).WithMany(p => p.BorrowApprovals)
-                .HasForeignKey(d => d.BorrowRequestId)
-                .HasConstraintName("borrow_approvals_borrow_request_id_fkey");
         });
 
         modelBuilder.Entity<BorrowHandoverPhoto>(entity =>
