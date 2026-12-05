@@ -219,19 +219,10 @@ public class BorrowRequestService : IBorrowRequestService
                                TakenAt = p.TakenAt,
                            })
                            .ToList(),
-                       Approvals = r.BorrowApprovals
-                           .OrderBy(a => a.StepNo)
-                           .Select(a => new BorrowApprovalResponse
-                           {
-                               StepNo = a.StepNo,
-                               ApproverRole = a.ApproverRole,
-                               ApproverId = a.ApproverId,
-                               ApproverName = a.Approver.FullName,
-                               Status = a.Status,
-                               Comment = a.Comment,
-                               DecidedAt = a.DecidedAt,
-                           })
-                           .ToList(),
+                       ReviewedBy = r.ReviewedBy,
+                       ReviewedByName = r.ReviewedByNavigation != null ? r.ReviewedByNavigation.FullName : null,
+                       ReviewedAt = r.ReviewedAt,
+                       ReviewComment = r.ReviewComment,
                        ReturnSlips = r.BorrowReturnSlips
                            .OrderByDescending(s => s.CreatedAt).ThenBy(s => s.ReturnSlipId)
                            .Select(s => new ReturnSlipSummaryResponse
@@ -1323,7 +1314,7 @@ public class BorrowRequestService : IBorrowRequestService
                     || r.Project.Team.TeamMembers.Any(tm => tm.Student.UserId == userId
                                                             && tm.Status == TeamMemberStatuses.Accepted)))
             || (r.Class != null && r.Class.Instructor != null && r.Class.Instructor.UserId == userId)
-            || r.BorrowApprovals.Any(a => a.ApproverId == userId)
+            || r.ReviewedBy == userId
             || (isStaff && myRooms.Contains(r.RoomId)));
     }
 

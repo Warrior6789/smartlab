@@ -37,7 +37,9 @@ public partial class User
 
     public virtual ICollection<BorrowHandoverPhoto> BorrowHandoverPhotos { get; set; } = new List<BorrowHandoverPhoto>();
 
-    public virtual ICollection<BorrowRequest> BorrowRequests { get; set; } = new List<BorrowRequest>();
+    public virtual ICollection<BorrowRequest> BorrowRequestRequesters { get; set; } = new List<BorrowRequest>();
+
+    public virtual ICollection<BorrowRequest> BorrowRequestReviewedByNavigations { get; set; } = new List<BorrowRequest>();
 
     public virtual ICollection<BorrowReturnSlip> BorrowReturnSlipCreatedByNavigations { get; set; } = new List<BorrowReturnSlip>();
 

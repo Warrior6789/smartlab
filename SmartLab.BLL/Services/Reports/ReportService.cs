@@ -368,9 +368,8 @@ public class ReportService : IReportService
             rejectionRate = Math.Round(100.0 * rejected / (approved + rejected), 1);
 
         var decisions = await requests
-            .SelectMany(r => r.BorrowApprovals)
-            .Where(a => a.DecidedAt != null)
-            .Select(a => new { a.CreatedAt, DecidedAt = a.DecidedAt!.Value })
+            .Where(r => r.ReviewedAt != null)
+            .Select(r => new { CreatedAt = r.RequestDate, DecidedAt = r.ReviewedAt!.Value })
             .ToListAsync(ct);
 
         return new BorrowSummaryResponse
@@ -634,10 +633,10 @@ public class ReportService : IReportService
         else if (scope.IsLecturer)
         {
             var userId = _currentUser.UserId ?? throw new UnauthorizedException();
-            dashboard.PendingApprovals = await _uow.Repository<BorrowApproval>().QueryNoTracking()
-                .CountAsync(a => a.ApproverId == userId
-                                 && a.Status == BorrowApprovalStatuses.Pending
-                                 && a.BorrowRequest.Status == BorrowRequestStatuses.Pending, ct);
+            dashboard.PendingApprovals = await _uow.Repository<BorrowRequest>().QueryNoTracking()
+                .CountAsync(r => r.Status == BorrowRequestStatuses.Pending
+                                 && r.Class != null && r.Class.Instructor != null
+                                 && r.Class.Instructor.UserId == userId, ct);
         }
 
         if (scope.SeesAll || scope.IsLabStaff)

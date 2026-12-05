@@ -569,11 +569,12 @@ public class ClassRosterService : IClassRosterService
         // 4. Gán instructor vào lớp
         var previousInstructorId = classEntity.InstructorId;
         classEntity.InstructorId = instructorProfile.InstructorProfileId;
-        List<Guid> movedRequestIds;
+        var movedRequestIds = new List<Guid>();
         await using (var tx = await _uow.BeginTransactionAsync(ct))
         {
             await _uow.SaveChangesAsync(ct);
-            movedRequestIds = await PendingApprovals.MoveToLecturerAsync(_uow, classEntity.ClassId, user.UserId, ct);
+            if (classEntity.InstructorId != previousInstructorId)
+                movedRequestIds = await PendingApprovals.WaitingInClassAsync(_uow, classEntity.ClassId, ct);
             await tx.CommitAsync(ct);
         }
 

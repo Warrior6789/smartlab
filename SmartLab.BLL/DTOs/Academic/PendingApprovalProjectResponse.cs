@@ -28,9 +28,6 @@ public class PendingApprovalProjectResponse
     /// <summary>What the request is for; a supplementary request also carries the team's reason.</summary>
     public string Purpose { get; set; } = string.Empty;
 
-    public short StepNo { get; set; }
-
-    public string ApproverRole { get; set; } = string.Empty;
 
     public Guid ApproverId { get; set; }
 

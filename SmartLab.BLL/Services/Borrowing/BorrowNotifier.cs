@@ -110,22 +110,24 @@ public class BorrowNotifier : IBorrowNotifier
     public async Task SubmittedAsync(Guid borrowRequestId, CancellationToken ct = default)
     {
         var info = await _uow.Repository<BorrowRequest>().QueryNoTracking()
-            .Where(r => r.BorrowRequestId == borrowRequestId)
+            .Where(r => r.BorrowRequestId == borrowRequestId
+                        && r.Status == BorrowRequestStatuses.Pending
+                        && r.Class != null && r.Class.Instructor != null)
             .Select(r => new
             {
                 r.RequestCode,
                 RequesterName = r.Requester.FullName,
                 StudentCode = r.Requester.StudentProfile != null ? r.Requester.StudentProfile.StudentCode : null,
                 ProjectTitle = r.Project != null ? r.Project.Title : null,
-                ClassCode = r.Class != null ? r.Class.ClassCode : null,
+                ClassCode = r.Class!.ClassCode,
                 r.DueDate,
-                Approvers = r.BorrowApprovals
-                    .Where(a => a.Status == BorrowApprovalStatuses.Pending)
-                    .Select(a => new { a.ApproverId, a.Approver.Email, a.Approver.FullName, a.Approver.IsActive })
-                    .ToList(),
+                LecturerUserId = r.Class.Instructor!.UserId,
+                LecturerEmail = r.Class.Instructor.User.Email,
+                LecturerName = r.Class.Instructor.User.FullName,
+                LecturerActive = r.Class.Instructor.User.IsActive,
             })
             .FirstOrDefaultAsync(ct);
-        if (info == null)
+        if (info == null || !info.LecturerActive)
             return;
 
         var lines = await LoadLinesAsync(borrowRequestId, ct);
@@ -133,27 +135,22 @@ public class BorrowNotifier : IBorrowNotifier
         var requester = $"<b>{Encode(info.RequesterName)}</b>";
         if (info.StudentCode != null)
             requester += $" ({Encode(info.StudentCode)})";
-        var classText = string.Empty;
-        if (info.ClassCode != null)
-            classText = $" lớp <b>{Encode(info.ClassCode)}</b>";
+        var classText = $" lớp <b>{Encode(info.ClassCode)}</b>";
         var projectText = string.Empty;
         if (info.ProjectTitle != null)
             projectText = $"<p>Project: <i>{Encode(info.ProjectTitle)}</i></p>";
 
-        foreach (var approver in info.Approvers.Where(a => a.IsActive))
-        {
-            var body =
-                $"<p>Xin chào <b>{Encode(approver.FullName)}</b>,</p>" +
-                $"<p>Sinh viên {requester}{classText} vừa gửi đơn mượn <b>{Encode(info.RequestCode)}</b> cần thầy/cô duyệt.</p>" +
-                projectText +
-                $"<p>Hạn trả: <b>{ToVietnamDate(info.DueDate)}</b></p>" +
-                ItemsTable(lines, false) +
-                "<p>Thầy/cô vào SmartLab, mục <b>Project chờ duyệt</b> để duyệt hoặc từ chối.</p>";
+        var body =
+            $"<p>Xin chào <b>{Encode(info.LecturerName)}</b>,</p>" +
+            $"<p>Sinh viên {requester}{classText} vừa gửi đơn mượn <b>{Encode(info.RequestCode)}</b> cần thầy/cô duyệt.</p>" +
+            projectText +
+            $"<p>Hạn trả: <b>{ToVietnamDate(info.DueDate)}</b></p>" +
+            ItemsTable(lines, false) +
+            "<p>Thầy/cô vào SmartLab, mục <b>Project chờ duyệt</b> để duyệt hoặc từ chối.</p>";
 
-            await SendToAsync(approver.ApproverId, approver.Email, info.RequestCode,
-                $"SmartLab - Đơn {info.RequestCode} chờ thầy/cô duyệt", body,
-                NotificationRefTypes.BorrowApproval, borrowRequestId);
-        }
+        await SendToAsync(info.LecturerUserId, info.LecturerEmail, info.RequestCode,
+            $"SmartLab - Đơn {info.RequestCode} chờ thầy/cô duyệt", body,
+            NotificationRefTypes.BorrowApproval, borrowRequestId);
     }
 
     public async Task IssuedAsync(Guid borrowRequestId, CancellationToken ct = default)

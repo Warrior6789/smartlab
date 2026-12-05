@@ -296,8 +296,8 @@ public class ClassService : IClassService
         await using (var tx = await _uow.BeginTransactionAsync(ct))
         {
             await _uow.SaveChangesAsync(ct);
-            if (lecturerUserId.HasValue)
-                movedRequestIds = await PendingApprovals.MoveToLecturerAsync(_uow, id, lecturerUserId.Value, ct);
+            if (entity.InstructorId != previousInstructorId)
+                movedRequestIds = await PendingApprovals.WaitingInClassAsync(_uow, id, ct);
             await tx.CommitAsync(ct);
         }
 

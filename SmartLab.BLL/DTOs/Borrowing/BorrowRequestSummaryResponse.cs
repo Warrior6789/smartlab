@@ -26,6 +26,13 @@ public class BorrowRequestSummaryResponse
 
     public string? RejectReason { get; set; }
 
-    /// <summary>Approval steps; currently a single step, the class lecturer.</summary>
-    public List<BorrowApprovalResponse> Approvals { get; set; } = new();
+    /// <summary>The lecturer who approved or rejected the request; null while it waits.</summary>
+    public Guid? ReviewedBy { get; set; }
+
+    public string? ReviewedByName { get; set; }
+
+    public DateTime? ReviewedAt { get; set; }
+
+    /// <summary>The lecturer's note when approving; a rejection keeps its reason in RejectReason.</summary>
+    public string? ReviewComment { get; set; }
 }

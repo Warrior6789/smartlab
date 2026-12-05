@@ -13,7 +13,15 @@ public class BorrowRequestDetailResponse : BorrowRequestResponse
 
     public List<HandoverPhotoResponse> Photos { get; set; } = new();
 
-    public List<BorrowApprovalResponse> Approvals { get; set; } = new();
+    /// <summary>The lecturer who approved or rejected the request; null while it waits.</summary>
+    public Guid? ReviewedBy { get; set; }
+
+    public string? ReviewedByName { get; set; }
+
+    public DateTime? ReviewedAt { get; set; }
+
+    /// <summary>The lecturer's note when approving; a rejection keeps its reason in RejectReason.</summary>
+    public string? ReviewComment { get; set; }
 
     /// <summary>Newest first.</summary>
     public List<ReturnSlipSummaryResponse> ReturnSlips { get; set; } = new();

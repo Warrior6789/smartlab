@@ -321,6 +321,11 @@ public partial class AppDbContext : DbContext
                 .HasColumnName("request_date");
             entity.Property(e => e.RequesterId).HasColumnName("requester_id");
             entity.Property(e => e.ReturnedAt).HasColumnName("returned_at");
+            entity.Property(e => e.ReviewComment)
+                .HasMaxLength(255)
+                .HasColumnName("review_comment");
+            entity.Property(e => e.ReviewedAt).HasColumnName("reviewed_at");
+            entity.Property(e => e.ReviewedBy).HasColumnName("reviewed_by");
             entity.Property(e => e.RoomId).HasColumnName("room_id");
             entity.Property(e => e.Status)
                 .HasMaxLength(20)
@@ -335,10 +340,14 @@ public partial class AppDbContext : DbContext
                 .HasForeignKey(d => d.ProjectId)
                 .HasConstraintName("borrow_requests_project_id_fkey");
 
-            entity.HasOne(d => d.Requester).WithMany(p => p.BorrowRequests)
+            entity.HasOne(d => d.Requester).WithMany(p => p.BorrowRequestRequesters)
                 .HasForeignKey(d => d.RequesterId)
                 .OnDelete(DeleteBehavior.ClientSetNull)
                 .HasConstraintName("borrow_requests_requester_id_fkey");
+
+            entity.HasOne(d => d.ReviewedByNavigation).WithMany(p => p.BorrowRequestReviewedByNavigations)
+                .HasForeignKey(d => d.ReviewedBy)
+                .HasConstraintName("borrow_requests_reviewed_by_fkey");
 
             entity.HasOne(d => d.Room).WithMany(p => p.BorrowRequests)
                 .HasForeignKey(d => d.RoomId)

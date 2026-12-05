@@ -200,19 +200,10 @@ public class ProjectService : IProjectService
                                BorrowDate = r.BorrowDate,
                                DueDate = r.DueDate,
                                RejectReason = r.RejectReason,
-                               Approvals = r.BorrowApprovals
-                                   .OrderBy(a => a.StepNo)
-                                   .Select(a => new BorrowApprovalResponse
-                                   {
-                                       StepNo = a.StepNo,
-                                       ApproverRole = a.ApproverRole,
-                                       ApproverId = a.ApproverId,
-                                       ApproverName = a.Approver.FullName,
-                                       Status = a.Status,
-                                       Comment = a.Comment,
-                                       DecidedAt = a.DecidedAt,
-                                   })
-                                   .ToList(),
+                               ReviewedBy = r.ReviewedBy,
+                               ReviewedByName = r.ReviewedByNavigation != null ? r.ReviewedByNavigation.FullName : null,
+                               ReviewedAt = r.ReviewedAt,
+                               ReviewComment = r.ReviewComment,
                            })
                            .ToList(),
                    })
@@ -706,7 +697,7 @@ public class ProjectService : IProjectService
                             for (var i = 0; i < split.Count; i++)
                             {
                                 borrowRequests.Add(NewBorrowRequest(split[i], codes[i], userId, project,
-                                    $"Mượn linh kiện cho project: {project.Title}", now, dueDate, lecturerId.Value));
+                                    $"Mượn linh kiện cho project: {project.Title}", now, dueDate));
                             }
                             foreach (var borrowRequest in borrowRequests)
                                 await _uow.Repository<BorrowRequest>().AddAsync(borrowRequest, token);
@@ -835,7 +826,7 @@ public class ProjectService : IProjectService
                             lines.Select(l => new LabSplit.Line(l.ComponentId, l.ComponentName, l.Quantity)).ToList(), token);
                         var codes = await GenerateRequestCodesAsync(now, split.Count, token);
                         for (var i = 0; i < split.Count; i++)
-                            borrowRequests.Add(NewBorrowRequest(split[i], codes[i], userId, project, purpose, now, dueDate, lecturerId.Value));
+                            borrowRequests.Add(NewBorrowRequest(split[i], codes[i], userId, project, purpose, now, dueDate));
                         foreach (var borrowRequest in borrowRequests)
                             await _uow.Repository<BorrowRequest>().AddAsync(borrowRequest, token);
                     }
@@ -1013,7 +1004,7 @@ public class ProjectService : IProjectService
                                                                 && tm.Status == TeamMemberStatuses.Accepted)))
             || (p.Status != ProjectStatuses.Draft
                 && ((p.Class != null && p.Class.Instructor != null && p.Class.Instructor.UserId == userId)
-                    || p.BorrowRequests.Any(r => r.BorrowApprovals.Any(a => a.ApproverId == userId)))));
+                    || p.BorrowRequests.Any(r => r.ReviewedBy == userId))));
     }
 
     /// <summary>
@@ -1197,7 +1188,7 @@ public class ProjectService : IProjectService
 
     /// <summary>One request per lab: the lines that lab lends, approved by the class lecturer.</summary>
     private static BorrowRequest NewBorrowRequest(
-        LabSplit.LabLines lab, string code, Guid userId, Project project, string purpose, DateTime now, DateTime dueDate, Guid lecturerId)
+        LabSplit.LabLines lab, string code, Guid userId, Project project, string purpose, DateTime now, DateTime dueDate)
     {
         var borrowRequest = new BorrowRequest
         {
@@ -1220,14 +1211,6 @@ public class ProjectService : IProjectService
                 Status = BorrowItemStatuses.Pending,
             });
         }
-        borrowRequest.BorrowApprovals.Add(new BorrowApproval
-        {
-            StepNo = 1,
-            ApproverRole = ApproverRoles.Lecturer,
-            ApproverId = lecturerId,
-            Status = BorrowApprovalStatuses.Pending,
-            CreatedAt = now,
-        });
         return borrowRequest;
     }
 
