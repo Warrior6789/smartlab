@@ -486,7 +486,7 @@ public class ProjectReviewService : IProjectReviewService
             .Select(e => $"{roomCodes[e.Key]} thiếu {string.Join(", ", e.Value)}");
         throw new BadRequestException(
             $"Chưa duyệt được: {string.Join("; ", parts)} (đã trừ các đơn đã duyệt chưa cấp). " +
-            "Các lab không chuyển đồ cho nhau: hãy giảm số lượng khi duyệt, hoặc từ chối để nhóm đưa món thiếu vào danh sách tự mua.");
+            "Hãy giảm số lượng khi duyệt, hoặc từ chối để nhóm đưa món thiếu vào mục tự chuẩn bị.");
     }
 
     /// <summary>

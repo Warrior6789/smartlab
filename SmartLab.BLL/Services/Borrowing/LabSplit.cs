@@ -82,12 +82,12 @@ internal static class LabSplit
         {
             var left = inLab?.GetValueOrDefault(line.ComponentId) ?? 0;
             if (left < line.Quantity)
-                shortages.Add($"{line.ComponentName} (cần {line.Quantity}, {lab.RoomCode} còn {left})");
+                shortages.Add($"{line.ComponentName} (cần {line.Quantity}, còn {left})");
         }
         if (shortages.Count > 0)
             throw new BadRequestException(
-                $"Không đủ linh kiện: {string.Join("; ", shortages)}. " +
-                "Các lab không chuyển đồ cho nhau, hãy giảm số lượng hoặc đưa món thiếu vào danh sách tự mua.");
+                $"{lab.RoomCode} không đủ: {string.Join("; ", shortages)}. " +
+                "Hãy giảm số lượng hoặc đưa món thiếu vào mục tự chuẩn bị.");
 
         return new List<LabLines> { new(lab.RoomId, lab.RoomCode, lines.ToList()) };
     }
