@@ -170,25 +170,6 @@ public class BorrowRequestsController : ControllerBase
     }
 
     /// <summary>
-    /// Đổi 1 con bị hỏng trong lúc mượn (đơn đang mượn), cần ảnh nhận trả chụp con hỏng. Con hỏng được ghi nhận Damaged
-    /// (loại khỏi kho, báo cáo sự cố Open của nó chuyển Confirmed). Hệ thống thêm 1 dòng món thay thế cùng loại vào đơn:
-    /// chỉ lấy ở lab của đơn nếu còn (giao được ngay). Lab đó hết thì không có món thay thế (replacementBorrowItemId = null),
-    /// sinh viên chịu thiếu, vì các lab không chuyển đồ cho nhau.
-    /// </summary>
-    [HttpPost("{id:guid}/replace-damaged")]
-    [Authorize(Policy = PermissionCodes.BorrowIssue)]
-    [ProducesResponseType(typeof(ApiResponse<ReplaceDamagedResponse>), StatusCodes.Status200OK)]
-    [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status403Forbidden)]
-    [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status404NotFound)]
-    [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status409Conflict)]
-    public async Task<IActionResult> ReplaceDamaged(Guid id, [FromBody] ReplaceDamagedRequest request, CancellationToken ct)
-    {
-        var result = await _borrowRequestService.ReplaceDamagedAsync(id, request, ct);
-        return Ok(ApiResponse<ReplaceDamagedResponse>.Ok(result, "Đã ghi nhận con hỏng"));
-    }
-
-    /// <summary>
     /// Giao món thay thế đã về lab nhận đồ: quét đúng 1 con cùng loại đang ở lab nhận đồ. Cần ảnh giao đồ chụp sau khi món
     /// thay thế về lab; AI không xác nhận được thẻ thì phải ghi lý do. Hạn trả giữ nguyên.
     /// </summary>

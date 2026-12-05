@@ -94,21 +94,6 @@ public class ReturnSlipService : IReturnSlipService
         return await GetByIdAsync(slip.ReturnSlipId, ct);
     }
 
-    public Task<PagedResult<ReturnSlipResponse>> GetMySlipsAsync(
-        ReturnSlipQueryParams query, PageParams paging, CancellationToken ct = default)
-    {
-        var userId = _currentUser.UserId ?? throw new UnauthorizedException();
-
-        var slips = _uow.Repository<BorrowReturnSlip>().QueryNoTracking()
-            .Where(s => s.BorrowRequest.RequesterId == userId
-                        || (s.BorrowRequest.Project != null && s.BorrowRequest.Project.Team != null
-                            && (s.BorrowRequest.Project.Team.Leader.UserId == userId
-                                || s.BorrowRequest.Project.Team.TeamMembers.Any(tm =>
-                                    tm.Student.UserId == userId && tm.Status == TeamMemberStatuses.Accepted))));
-
-        return ToPagedResponses(Filter(slips, query), paging, ct);
-    }
-
     public Task<PagedResult<ReturnSlipResponse>> GetSlipsAsync(
         ReturnSlipQueryParams query, PageParams paging, CancellationToken ct = default)
     {

@@ -40,9 +40,6 @@ public interface IBorrowRequestService
     Task<BorrowRequestDetailResponse> ReturnAsync(
         Guid borrowRequestId, ReturnBorrowRequest request, CancellationToken ct = default);
 
-    Task<ReplaceDamagedResponse> ReplaceDamagedAsync(
-        Guid borrowRequestId, ReplaceDamagedRequest request, CancellationToken ct = default);
-
     /// <summary>
     /// Closes the line of a lent unit that lab staff found broken, burnt or lost, with a Confirmed issue report, and adds
     /// a replacement line when asked for and the lab has a free unit.

@@ -758,55 +758,6 @@ public class BorrowRequestService : IBorrowRequestService
         return await GetRequestByIdAsync(borrowRequestId, ct);
     }
 
-    /// <summary>
-    /// Swaps a unit that broke during the loan (request being borrowed), with a Return photo of it. The broken unit is
-    /// confirmed as Damaged through Issue Reports (unit Retired, an Open report of it Confirmed) and its line closed. Then
-    /// a Pending replacement line of the same component is added from the request's lab when it has a free unit (ready
-    /// to hand over); labs never pass components to each other, so when that lab has none left there is no replacement
-    /// and the request becomes Returned if nothing else is out. Every lab is locked first, like approving, so the free
-    /// unit cannot be promised twice.
-    /// </summary>
-    public async Task<ReplaceDamagedResponse> ReplaceDamagedAsync(
-        Guid borrowRequestId, ReplaceDamagedRequest request, CancellationToken ct = default)
-    {
-        var now = DateTime.UtcNow;
-
-        await using var tx = await _uow.BeginTransactionAsync(ct);
-
-        await LockRequestAsync(borrowRequestId, BorrowedStatuses, "Chỉ đổi món hỏng cho đơn đang mượn", ct);
-        var header = await GetHeaderAsync(borrowRequestId, ct);
-        await EnsurePickupStaffAsync(header.RoomId, ct);
-
-        var photoUrl = await _uow.Repository<BorrowHandoverPhoto>().QueryNoTracking()
-                           .Where(p => p.PhotoId == request.PhotoId
-                                       && p.BorrowRequestId == borrowRequestId
-                                       && p.PhotoType == HandoverPhotoTypes.Return)
-                           .Select(p => p.PhotoUrl)
-                           .FirstOrDefaultAsync(ct)
-                       ?? throw new BadRequestException(
-                           "Không tìm thấy ảnh nhận trả của đơn này. Hãy chụp ảnh con bị hỏng trước khi đổi.");
-
-        var result = await CloseBrokenLineAsync(borrowRequestId, header.RoomId, new RecordLoanIssueCommand
-        {
-            BorrowItemId = request.BorrowItemId,
-            IssueType = IssueTypes.Damaged,
-            Description = $"Hỏng trong lúc mượn, đổi con khác cho đơn {header.RequestCode}",
-            ImageUrl = photoUrl,
-            Replace = true,
-        }, request.PhotoId, now, ct);
-
-        await tx.CommitAsync(ct);
-
-        await _notifier.ReplacementAsync(borrowRequestId, request.BorrowItemId, result.ReplacementBorrowItemId, ct);
-        await _changes.BorrowRequestChangedAsync(borrowRequestId);
-
-        return new ReplaceDamagedResponse
-        {
-            Request = await GetRequestByIdAsync(borrowRequestId, ct),
-            ReplacementBorrowItemId = result.ReplacementBorrowItemId,
-        };
-    }
-
     public async Task<RecordLoanIssueResult> RecordLoanIssueAsync(RecordLoanIssueCommand command, CancellationToken ct = default)
     {
         var now = DateTime.UtcNow;
@@ -822,7 +773,7 @@ public class BorrowRequestService : IBorrowRequestService
         var header = await GetHeaderAsync(borrowRequestId, ct);
         await EnsurePickupStaffAsync(header.RoomId, ct);
 
-        var result = await CloseBrokenLineAsync(borrowRequestId, header.RoomId, command, null, now, ct);
+        var result = await CloseBrokenLineAsync(borrowRequestId, header.RoomId, command, now, ct);
 
         await tx.CommitAsync(ct);
 
@@ -841,7 +792,7 @@ public class BorrowRequestService : IBorrowRequestService
     /// after locking the request and checking the staff.
     /// </summary>
     private async Task<RecordLoanIssueResult> CloseBrokenLineAsync(
-        Guid borrowRequestId, Guid roomId, RecordLoanIssueCommand command, Guid? returnPhotoId, DateTime now, CancellationToken ct)
+        Guid borrowRequestId, Guid roomId, RecordLoanIssueCommand command, DateTime now, CancellationToken ct)
     {
         var line = await _uow.Repository<BorrowItem>().Query()
                        .Include(i => i.Component)
@@ -864,7 +815,6 @@ public class BorrowRequestService : IBorrowRequestService
         }, ct);
 
         line.ReturnedAt = now;
-        line.ReturnPhotoId = returnPhotoId;
         if (issue.IssueType == IssueTypes.Lost)
         {
             line.Status = BorrowItemStatuses.Lost;
