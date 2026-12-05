@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 using SmartLab.BLL.Common;
@@ -540,7 +540,6 @@ public class ComponentService : IComponentService
         SpecKey = spec.SpecKey.Trim(),
         SpecValue = spec.SpecValue.Trim(),
         Unit = string.IsNullOrWhiteSpace(spec.Unit) ? null : spec.Unit.Trim(),
-        IsAiExtracted = false,
     };
 
     /// <summary>The completed receipt entered last for each component; components never received are left out.</summary>

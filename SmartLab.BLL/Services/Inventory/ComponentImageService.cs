@@ -1,8 +1,7 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using SmartLab.BLL.Common.Exceptions;
 using SmartLab.BLL.DTOs.Inventory;
-using SmartLab.BLL.External.CurrentUser;
 using SmartLab.BLL.External.Storage;
 using SmartLab.BLL.Interfaces.Inventory;
 using SmartLab.BLL.Mappings.Inventory;
@@ -17,22 +16,19 @@ public class ComponentImageService : IComponentImageService
 
     private readonly IUnitOfWork _uow;
     private readonly IFileStorage _fileStorage;
-    private readonly ICurrentUserService _currentUser;
     private readonly ILogger<ComponentImageService> _logger;
 
     public ComponentImageService(
-        IUnitOfWork uow, IFileStorage fileStorage, ICurrentUserService currentUser, ILogger<ComponentImageService> logger)
+        IUnitOfWork uow, IFileStorage fileStorage, ILogger<ComponentImageService> logger)
     {
         _uow = uow;
         _fileStorage = fileStorage;
-        _currentUser = currentUser;
         _logger = logger;
     }
 
     public async Task<ComponentImageResponse> UploadImageAsync(
         Guid componentId, UploadComponentImageRequest request, CancellationToken ct = default)
     {
-        var userId = _currentUser.UserId ?? throw new UnauthorizedException();
         await EnsureComponentExistsAsync(componentId, ct);
 
         var images = _uow.Repository<ComponentImage>();
@@ -51,7 +47,6 @@ public class ComponentImageService : IComponentImageService
             StorageKey = stored.Key,
             ImageType = request.ImageType,
             IsPrimary = !hasPrimary,
-            UploadedBy = userId,
             CreatedAt = DateTime.UtcNow,
         };
 
