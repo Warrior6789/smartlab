@@ -361,6 +361,19 @@ public class FeatureTests
     }
 
     [Fact]
+    public async Task F08_pickup_day_after_the_due_date_is_refused()
+    {
+        var world = await _factory.WorldAsync();
+        var (_, leader, requestId) = await ApprovedAsync(world);
+
+        var result = await Api.PostAsync(world.LabStaff, $"/api/borrow-requests/{requestId}/lab-accept",
+            new { pickupDate = Day(world.SemesterEnd.AddDays(1)) });
+
+        Assert.Equal(HttpStatusCode.BadRequest, result.Status);
+        Assert.Equal("Approved", await BorrowSteps.StatusAsync(leader.Client, requestId));
+    }
+
+    [Fact]
     public async Task F08_staff_of_another_lab_cannot_accept_the_request()
     {
         var world = await _factory.WorldAsync();
@@ -683,6 +696,47 @@ public class FeatureTests
         var result = await Api.GetAsync(student.Client, $"/api/reports/borrowing/summary?{Period}");
 
         Assert.Equal(HttpStatusCode.Forbidden, result.Status);
+    }
+
+    [Fact]
+    public async Task F21_rule_two_lines_of_one_request_count_as_one_request()
+    {
+        var world = await _factory.WorldAsync();
+        var cls = await world.CreateClassAsync();
+        var (leader, projectId) = await cls.SubmittedProjectAsync((world.ResistorId, 2), (world.ArduinoId, 1));
+        var requestId = await BorrowSteps.BorrowRequestIdAsync(leader.Client, projectId);
+        await Api.OkAsync(BorrowSteps.ApproveAsync(cls.Lecturer, projectId));
+        await Api.OkAsync(BorrowSteps.LabAcceptAsync(world.LabStaff, requestId));
+        _factory.CardChecker.StudentCodeOnCard = leader.StudentCode;
+        var photo = await BorrowSteps.UploadPhotoAsync(world.LabStaff, requestId, "Issue");
+        await Api.OkAsync(BorrowSteps.IssueAllAsync(world, requestId, Api.Id(photo, "photoId")));
+
+        var row = await ClassRowAsync(world.Admin, cls.ClassId);
+
+        Assert.Equal(1, Api.Field(row!.Value, "requestCount").GetInt32());
+        Assert.Equal(3, Api.Field(row.Value, "issuedQuantity").GetInt32());
+    }
+
+    [Fact]
+    public async Task F21_rule_handover_on_the_only_day_of_the_period_is_counted()
+    {
+        var world = await _factory.WorldAsync();
+        var (cls, _, _) = await TwoHandoversAsync(world);
+        var today = Day(LabWorld.VietnamToday());
+
+        var row = await ClassRowAsync(world.Admin, cls.ClassId, $"fromDate={today}&toDate={today}");
+
+        Assert.Equal(2, Api.Field(row!.Value, "requestCount").GetInt32());
+    }
+
+    [Fact]
+    public async Task F21_rule_unknown_class_filter_gives_no_row()
+    {
+        var world = await _factory.WorldAsync();
+
+        var rows = await Api.OkAsync(Api.GetAsync(world.Admin, $"/api/reports/borrowing/by-class?{Period}&classId={Guid.NewGuid()}"));
+
+        Assert.Equal(0, rows.GetArrayLength());
     }
 
     [Fact]
