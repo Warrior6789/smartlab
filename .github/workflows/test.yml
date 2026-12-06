@@ -1,0 +1,50 @@
+name: Tests
+
+on:
+  push:
+    branches: [long, main, dev]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Restore
+        run: dotnet restore SmartLab.Tests/SmartLab.Tests.csproj
+
+      # Unit tests and integration tests (real API + PostgreSQL 16 via Testcontainers; Docker is available on the runner).
+      - name: Test
+        run: >
+          dotnet test SmartLab.Tests/SmartLab.Tests.csproj --no-restore
+          --logger "trx;LogFileName=test-results.trx"
+          --logger "console;verbosity=normal"
+          --results-directory TestResults
+          --collect:"XPlat Code Coverage"
+
+      - name: Summary
+        if: always()
+        run: |
+          python3 - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          import glob, xml.etree.ElementTree as ET
+          ns = '{http://microsoft.com/schemas/VisualStudio/TeamTest/2010}'
+          for trx in glob.glob('TestResults/**/*.trx', recursive=True):
+              c = ET.parse(trx).getroot().find(f'.//{ns}Counters')
+              print(f"### Tests: {c.get('total')} total, {c.get('passed')} passed, {c.get('failed')} failed")
+          for cov in glob.glob('TestResults/**/coverage.cobertura.xml', recursive=True):
+              r = ET.parse(cov).getroot()
+              print(f"Line coverage: {float(r.get('line-rate')) * 100:.1f}% ({r.get('lines-covered')}/{r.get('lines-valid')})")
+          EOF
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results
+          path: TestResults

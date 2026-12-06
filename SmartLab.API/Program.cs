@@ -36,3 +36,5 @@ app.MapSmartLabHubs();
 app.MapSmartLabHealthChecks();
 
 app.Run();
+
+public partial class Program { }
