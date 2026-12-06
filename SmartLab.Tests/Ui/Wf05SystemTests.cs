@@ -1,0 +1,121 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Playwright;
+using SmartLab.Tests.Integration.Infrastructure;
+using SmartLab.Tests.Integration.Scenario;
+using static Microsoft.Playwright.Assertions;
+
+namespace SmartLab.Tests.Ui;
+
+/// <summary>WF-05 reports, through the web app (main and alternative flow of F-20, F-21, F-22).</summary>
+[Collection(UiCollection.Name)]
+public class Wf05SystemTests(UiFixture ui) : UiTest(ui)
+{
+    [UiFact]
+    public Task F20_main_borrowing_report_counts_the_request_handed_over_in_the_period() => RunAsync(async page =>
+    {
+        var world = await WorldAsync();
+        var cls = await world.CreateClassAsync();
+        await HandedOverAsync(cls, 3);
+        var classCode = await ClassCodeAsync(cls.ClassId);
+
+        await LoginAsync(page, "kho01");
+        await OpenBorrowReportAsync(page);
+        var row = page.GetByRole(AriaRole.Row).Filter(new() { HasText = classCode });
+        await Expect(row.GetByRole(AriaRole.Cell).Nth(1)).ToHaveTextAsync("1");
+    });
+
+    [UiFact]
+    public Task F20_alternative_period_without_handovers_shows_no_row_for_the_class() => RunAsync(async page =>
+    {
+        var world = await WorldAsync();
+        var cls = await world.CreateClassAsync();
+        await HandedOverAsync(cls, 2);
+        var classCode = await ClassCodeAsync(cls.ClassId);
+        var today = LabWorld.VietnamToday();
+
+        await LoginAsync(page, "kho01");
+        await OpenBorrowReportAsync(page);
+        await Expect(page.GetByRole(AriaRole.Row).Filter(new() { HasText = classCode })).ToBeVisibleAsync();
+        await page.GetByLabel("Từ ngày").FillAsync(today.AddDays(-60).ToString("yyyy-MM-dd"));
+        await page.GetByLabel("Đến ngày").FillAsync(today.AddDays(-31).ToString("yyyy-MM-dd"));
+
+        await Expect(page.GetByRole(AriaRole.Row).Filter(new() { HasText = classCode })).ToHaveCountAsync(0);
+    });
+
+    [UiFact]
+    public Task F21_main_lecturer_sees_the_usage_of_the_class_counted_by_team() => RunAsync(async page =>
+    {
+        var world = await WorldAsync();
+        var cls = await world.CreateClassAsync();
+        await HandedOverAsync(cls, 2);
+        await HandedOverAsync(cls, 1);
+        var classCode = await ClassCodeAsync(cls.ClassId);
+
+        await LoginAsync(page, await LecturerUsernameAsync(world, cls.ClassId));
+        await OpenBorrowReportAsync(page);
+        var row = page.GetByRole(AriaRole.Row).Filter(new() { HasText = classCode });
+        await Expect(row.GetByRole(AriaRole.Cell).Nth(1)).ToHaveTextAsync("2");
+        await Expect(row.GetByRole(AriaRole.Cell).Nth(2)).ToHaveTextAsync("2");
+    });
+
+    [UiFact]
+    public Task F21_alternative_lecturer_sees_only_their_own_class() => RunAsync(async page =>
+    {
+        var world = await WorldAsync();
+        var mine = await world.CreateClassAsync();
+        var other = await world.CreateClassAsync();
+        await HandedOverAsync(mine, 1);
+        await HandedOverAsync(other, 1);
+        var mineCode = await ClassCodeAsync(mine.ClassId);
+        var otherCode = await ClassCodeAsync(other.ClassId);
+
+        await LoginAsync(page, await LecturerUsernameAsync(world, mine.ClassId));
+        await OpenBorrowReportAsync(page);
+        await Expect(page.GetByRole(AriaRole.Row).Filter(new() { HasText = mineCode })).ToBeVisibleAsync();
+        await Expect(page.GetByRole(AriaRole.Row).Filter(new() { HasText = otherCode })).ToHaveCountAsync(0);
+    });
+
+    [UiFact]
+    public Task F22_main_stock_report_shows_the_quantity_in_the_cabinets() => RunAsync(async page =>
+    {
+        var world = await WorldAsync();
+        var componentId = await Wf01SystemTests.NewComponentAsync(world, "CONSUMABLE");
+        await Wf01SystemTests.ReceiveAsync(world, componentId, world.ConsumableCabinetId, 25);
+        var name = await DbAsync(db => db.Components.Where(c => c.ComponentId == componentId).Select(c => c.ComponentName).SingleAsync());
+
+        await LoginAsync(page, "kho01");
+        await page.GotoAsync("/reports");
+        await page.GetByRole(AriaRole.Textbox, new() { Name = "Tìm tên, mã linh kiện..." }).First.FillAsync(name);
+        var row = page.GetByRole(AriaRole.Row).Filter(new() { HasText = name });
+        await Expect(row).ToContainTextAsync("25 cái");
+        await Expect(row).ToContainTextAsync("Còn hàng");
+    });
+
+    [UiFact]
+    public Task F22_alternative_out_of_stock_filter_lists_a_component_without_available_units() => RunAsync(async page =>
+    {
+        var world = await WorldAsync();
+        var componentId = await Wf01SystemTests.NewComponentAsync(world, "REUSABLE");
+        await Wf01SystemTests.ReceiveAsync(world, componentId, world.ReusableCabinetId, 1);
+        var itemId = await DbAsync(db => db.ComponentItems.Where(i => i.ComponentId == componentId).Select(i => i.ItemId).SingleAsync());
+        await Api.OkAsync(Api.PostAsync(world.Inventory, $"/api/component-items/{itemId}/retire", new { status = "Retired", reason = "Cháy chip, không sửa được" }));
+        var name = await DbAsync(db => db.Components.Where(c => c.ComponentId == componentId).Select(c => c.ComponentName).SingleAsync());
+
+        await LoginAsync(page, "kho01");
+        await page.GotoAsync("/reports");
+        await Web.SelectAsync(page, "Hiện", "Hết hàng");
+        await page.GetByRole(AriaRole.Textbox, new() { Name = "Tìm tên, mã linh kiện..." }).First.FillAsync(name);
+        await Expect(page.GetByRole(AriaRole.Row).Filter(new() { HasText = name })).ToContainTextAsync("Hết hàng");
+    });
+
+    private static async Task OpenBorrowReportAsync(IPage page)
+    {
+        await page.GotoAsync("/reports");
+        var tab = page.GetByRole(AriaRole.Tab, new() { Name = "Mượn trả" });
+        if (await tab.GetAttributeAsync("aria-selected") != "true")
+            await tab.ClickAsync();
+    }
+
+    private Task<string> ClassCodeAsync(Guid classId)
+        => DbAsync(db => db.Classes.Where(c => c.ClassId == classId).Select(c => c.ClassCode).SingleAsync());
+}
