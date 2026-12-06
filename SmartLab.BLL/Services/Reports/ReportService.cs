@@ -404,6 +404,8 @@ public class ReportService : IReportService
             {
                 ClassId = g.Key,
                 RequestCount = g.Where(i => i.IssuedAt >= from && i.IssuedAt < to).Select(i => i.BorrowRequestId).Distinct().Count(),
+                TeamCount = g.Where(i => i.IssuedAt >= from && i.IssuedAt < to && i.BorrowRequest.Project!.TeamId != null)
+                    .Select(i => i.BorrowRequest.Project!.TeamId).Distinct().Count(),
                 IssuedQuantity = g.Where(i => i.IssuedAt >= from && i.IssuedAt < to).Sum(i => i.Quantity),
                 ReturnedQuantity = g.Where(i => i.Status == BorrowItemStatuses.Returned && i.ReturnedAt >= from && i.ReturnedAt < to)
                     .Sum(i => i.ReturnedQuantity ?? 0),
@@ -424,6 +426,7 @@ public class ReportService : IReportService
                 ClassId = s.ClassId,
                 ClassCode = classCodes[s.ClassId],
                 RequestCount = s.RequestCount,
+                TeamCount = s.TeamCount,
                 IssuedQuantity = s.IssuedQuantity,
                 ReturnedQuantity = s.ReturnedQuantity,
                 HoldingQuantity = s.HoldingQuantity,

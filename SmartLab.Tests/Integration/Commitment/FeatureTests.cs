@@ -718,6 +718,39 @@ public class FeatureTests
     }
 
     [Fact]
+    public async Task F21_rule_two_requests_of_one_team_count_as_one_team()
+    {
+        var world = await _factory.WorldAsync();
+        var cls = await world.CreateClassAsync();
+        var (leader, projectId) = await cls.SubmittedProjectAsync((world.ResistorId, 2));
+        var first = await BorrowSteps.BorrowRequestIdAsync(leader.Client, projectId);
+        await Api.OkAsync(BorrowSteps.ApproveAsync(cls.Lecturer, projectId));
+        _factory.CardChecker.StudentCodeOnCard = leader.StudentCode;
+        await HandOverAsync(world, first);
+        await Api.OkAsync(Api.PostAsync(leader.Client, $"/api/projects/{projectId}/supplementary-borrow", new
+        {
+            reason = "Linh kiện bị cháy khi thử mạch",
+            components = new[] { new { componentId = world.ResistorId, quantity = 1 } },
+        }));
+        await Api.OkAsync(BorrowSteps.ApproveAsync(cls.Lecturer, projectId));
+        var second = await TestDb.ReadAsync(_factory, db => db.BorrowRequests
+            .Where(r => r.ProjectId == projectId && r.BorrowRequestId != first).Select(r => r.BorrowRequestId).SingleAsync());
+        await HandOverAsync(world, second);
+
+        var row = await ClassRowAsync(world.Admin, cls.ClassId);
+
+        Assert.Equal(2, Api.Field(row!.Value, "requestCount").GetInt32());
+        Assert.Equal(1, Api.Field(row.Value, "teamCount").GetInt32());
+    }
+
+    private static async Task HandOverAsync(LabWorld world, Guid requestId)
+    {
+        await Api.OkAsync(BorrowSteps.LabAcceptAsync(world.LabStaff, requestId));
+        var photo = await BorrowSteps.UploadPhotoAsync(world.LabStaff, requestId, "Issue");
+        await Api.OkAsync(BorrowSteps.IssueAllAsync(world, requestId, Api.Id(photo, "photoId")));
+    }
+
+    [Fact]
     public async Task F21_rule_handover_on_the_only_day_of_the_period_is_counted()
     {
         var world = await _factory.WorldAsync();
@@ -749,6 +782,7 @@ public class FeatureTests
 
         Assert.NotNull(row);
         Assert.Equal(2, Api.Field(row!.Value, "requestCount").GetInt32());
+        Assert.Equal(2, Api.Field(row.Value, "teamCount").GetInt32());
     }
 
     [Fact]
