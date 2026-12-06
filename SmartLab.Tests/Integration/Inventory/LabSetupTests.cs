@@ -388,4 +388,41 @@ public class LabSetupTests
         Assert.Equal(HttpStatusCode.Conflict, result.Status);
     }
 
+    // ---- One lab per course (BR-05) ----
+
+    /// <summary>
+    /// BR-05 (Report 3): each course is served by exactly one active lab with active lab staff. A course without a lab, with a
+    /// lab that has no staff or with a lab that is no longer used is refused, also when the lab of a course is changed.
+    /// </summary>
+    [Fact]
+    public async Task BR05_course_needs_one_active_lab_with_staff()
+    {
+        var world = await _factory.WorldAsync();
+        var unstaffed = await NewRoomAsync(world);
+        var closed = await NewRoomAsync(world);
+        await Api.OkAsync(Api.PostAsync(world.Admin, $"/api/lab-rooms/{closed}/staff", new { userId = await NewLabStaffAsync(world) }));
+        await Api.OkAsync(Api.PutAsync(world.Admin, $"/api/lab-rooms/{closed}", new { roomName = $"Phòng đóng {LabWorld.Next()}", status = "Inactive" }));
+        var n = LabWorld.Next();
+        Task<ApiResult> CreateCourseAsync(string code, Guid? roomId) => Api.PostAsync(world.Admin, "/api/courses",
+            new { courseCode = code, courseName = "Môn kiểm tra BR-05", credits = 3, isActive = true, roomId });
+
+        var noLab = await CreateCourseAsync($"BRA{n}", null);
+        var noStaff = await CreateCourseAsync($"BRB{n}", unstaffed);
+        var inactive = await CreateCourseAsync($"BRC{n}", closed);
+        var course = await Api.OkAsync(CreateCourseAsync($"BRD{n}", world.RoomId));
+        var courseId = Api.Id(course, "courseId");
+        var moveToUnstaffed = await Api.PutAsync(world.Admin, $"/api/courses/{courseId}",
+            new { courseName = "Môn kiểm tra BR-05", credits = 3, isActive = true, roomId = unstaffed });
+
+        Assert.Equal(HttpStatusCode.BadRequest, noLab.Status);
+        Assert.Equal(HttpStatusCode.BadRequest, noStaff.Status);
+        Assert.Equal(HttpStatusCode.BadRequest, inactive.Status);
+        Assert.Equal(HttpStatusCode.BadRequest, moveToUnstaffed.Status);
+        var codes = new[] { $"BRA{n}", $"BRB{n}", $"BRC{n}", $"BRD{n}" };
+        var saved = await TestDb.ReadAsync(_factory, db => db.Courses.Where(c => codes.Contains(c.CourseCode))
+            .Select(c => new { c.CourseCode, c.RoomId }).ToListAsync());
+        var only = Assert.Single(saved);
+        Assert.Equal($"BRD{n}", only.CourseCode);
+        Assert.Equal(world.RoomId, only.RoomId);
+    }
 }

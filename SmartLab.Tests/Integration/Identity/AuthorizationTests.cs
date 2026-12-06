@@ -1,4 +1,5 @@
 using System.Net;
+using Microsoft.EntityFrameworkCore;
 using SmartLab.Tests.Integration.Infrastructure;
 
 namespace SmartLab.Tests.Integration.Identity;
@@ -105,4 +106,57 @@ public class AuthorizationTests
 
         Assert.True(result.Status is HttpStatusCode.Forbidden or HttpStatusCode.NotFound, result.ToString());
     }
+
+    /// <summary>
+    /// BR-02 (Report 3): every account has at least one role; the Admin account cannot lose its roles, be locked or have its
+    /// password reset by a user; the permissions of the Admin role cannot be changed.
+    /// </summary>
+    [Fact]
+    public async Task BR02_admin_account_and_admin_role_are_protected()
+    {
+        var world = await _factory.WorldAsync();
+        var me = await Api.OkAsync(Api.GetAsync(world.Admin, "/api/auth/me"));
+        var adminId = Api.Id(me, "userId");
+        var adminRoleId = await TestDb.ReadAsync(_factory, db => db.Roles
+            .Where(r => r.RoleName == "Admin").Select(r => r.RoleId).FirstAsync());
+        var permissionsBefore = await AdminPermissionCountAsync();
+        var adminHas = await TestDb.ReadAsync(_factory, db => db.Roles.Where(r => r.RoleId == adminRoleId)
+            .SelectMany(r => r.Permissions).Select(p => p.PermissionCode).FirstAsync());
+        var n = Scenario.LabWorld.Next();
+        var other = await Api.OkAsync(Api.PostAsync(world.Admin, "/api/users", new
+        {
+            username = $"br02u{n}",
+            email = $"br02u{n}@smartlab.test",
+            password = ApiFactory.UserPassword,
+            fullName = $"Người dùng BR02 {n}",
+            role = "LabStaff",
+        }));
+
+        var noRole = await Api.PutAsync(world.Admin, $"/api/users/{Api.Id(other, "userId")}/roles", new { roles = Array.Empty<string>() });
+        var changeRoles = await Api.PutAsync(world.Admin, $"/api/users/{adminId}/roles", new { roles = new[] { "LabStaff" } });
+        var lockAdmin = await Api.PutAsync(world.Admin, $"/api/users/{adminId}", new
+        {
+            fullName = Api.Text(me, "fullName"),
+            email = Api.Text(me, "email"),
+            isActive = false,
+        });
+        var resetAdmin = await Api.PostAsync(world.Admin, $"/api/users/{adminId}/reset-password");
+        var removePermission = await Api.SendAsync(world.Admin, HttpMethod.Delete, $"/api/roles/{adminRoleId}/permissions/{adminHas}", null);
+
+        Assert.Equal(HttpStatusCode.BadRequest, noRole.Status);
+        Assert.Equal(HttpStatusCode.Forbidden, changeRoles.Status);
+        Assert.Equal(HttpStatusCode.Forbidden, lockAdmin.Status);
+        Assert.Equal(HttpStatusCode.Forbidden, resetAdmin.Status);
+        Assert.Equal(HttpStatusCode.Forbidden, removePermission.Status);
+
+        var adminAfter = await TestDb.ReadAsync(_factory, db => db.Users.Where(u => u.UserId == adminId)
+            .Select(u => new { u.IsActive, Roles = u.UserRoles.Select(ur => ur.Role.RoleName).ToList() }).FirstAsync());
+        Assert.True(adminAfter.IsActive);
+        Assert.Equal(new[] { "Admin" }, adminAfter.Roles);
+        Assert.Equal(permissionsBefore, await AdminPermissionCountAsync());
+        await Api.LoginAsync(_factory, ApiFactory.AdminEmail, ApiFactory.AdminPassword);
+    }
+
+    private Task<int> AdminPermissionCountAsync() => TestDb.ReadAsync(_factory, db => db.Roles
+        .Where(r => r.RoleName == "Admin").SelectMany(r => r.Permissions).CountAsync());
 }
