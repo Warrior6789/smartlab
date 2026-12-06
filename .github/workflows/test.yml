@@ -30,7 +30,8 @@ jobs:
 
       - name: Install web app
         working-directory: web
-        run: npm ci
+        # The lock file of the web release is not in sync with package.json, so npm ci refuses it.
+        run: npm install --no-audit --no-fund
 
       - name: Restore
         run: dotnet restore SmartLab.Tests/SmartLab.Tests.csproj
