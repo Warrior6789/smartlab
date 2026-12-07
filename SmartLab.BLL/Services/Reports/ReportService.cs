@@ -830,7 +830,7 @@ public class ReportService : IReportService
         return prices.ToDictionary(p => p.ComponentId, p => p.UnitPrice ?? 0);
     }
 
-    private static IQueryable<BorrowRequest> FilterRequests(IQueryable<BorrowRequest> requests, Guid? roomId, Guid? classId)
+    internal static IQueryable<BorrowRequest> FilterRequests(IQueryable<BorrowRequest> requests, Guid? roomId, Guid? classId)
     {
         if (roomId.HasValue)
             requests = requests.Where(r => r.RoomId == roomId.Value);

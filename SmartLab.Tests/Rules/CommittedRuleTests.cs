@@ -437,3 +437,73 @@ public class F22StockFilterRuleTests
         ValidationAssert.HasMessage(result, "Trạng thái tồn phải là Stocked, OutOfStock hoặc LowStock");
     }
 }
+
+/// <summary>F-12: an overdue reminder goes out on the 1st and 3rd day after the due date, then every 7 days.</summary>
+public class F12OverdueReminderRuleTests
+{
+    [Fact]
+    public void Normal_first_and_third_day_overdue_send_a_reminder()
+    {
+        Assert.True(SmartLab.BLL.Services.Borrowing.BorrowReminderService.IsOverdueReminderDay(1));
+        Assert.True(SmartLab.BLL.Services.Borrowing.BorrowReminderService.IsOverdueReminderDay(3));
+    }
+
+    [Fact]
+    public void Boundary_due_day_sends_none_day_7_and_14_send_one()
+    {
+        Assert.False(SmartLab.BLL.Services.Borrowing.BorrowReminderService.IsOverdueReminderDay(0));
+        Assert.True(SmartLab.BLL.Services.Borrowing.BorrowReminderService.IsOverdueReminderDay(7));
+        Assert.True(SmartLab.BLL.Services.Borrowing.BorrowReminderService.IsOverdueReminderDay(14));
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(2)]
+    [InlineData(5)]
+    [InlineData(8)]
+    public void Abnormal_other_days_send_no_reminder(int daysOverdue)
+        => Assert.False(SmartLab.BLL.Services.Borrowing.BorrowReminderService.IsOverdueReminderDay(daysOverdue));
+}
+
+/// <summary>F-21: the class usage report counts only the requests of the selected lab and class.</summary>
+public class F21ReportScopeRuleTests
+{
+    private static readonly Guid Lab = Guid.NewGuid();
+    private static readonly Guid ClassA = Guid.NewGuid();
+    private static readonly Guid ClassB = Guid.NewGuid();
+
+    private static IQueryable<SmartLab.DAL.Entities.BorrowRequest> Requests() => new List<SmartLab.DAL.Entities.BorrowRequest>
+    {
+        new() { BorrowRequestId = Guid.NewGuid(), RoomId = Lab, ClassId = ClassA },
+        new() { BorrowRequestId = Guid.NewGuid(), RoomId = Lab, ClassId = ClassA },
+        new() { BorrowRequestId = Guid.NewGuid(), RoomId = Lab, ClassId = ClassB },
+    }.AsQueryable();
+
+    [Fact]
+    public void Normal_class_filter_keeps_only_the_requests_of_that_class()
+    {
+        var kept = ReportService.FilterRequests(Requests(), Lab, ClassA).ToList();
+        Assert.Equal(2, kept.Count);
+        Assert.All(kept, r => Assert.Equal(ClassA, r.ClassId));
+    }
+
+    [Fact]
+    public void Boundary_no_lab_and_no_class_filter_keeps_every_request()
+        => Assert.Equal(3, ReportService.FilterRequests(Requests(), null, null).Count());
+
+    [Fact]
+    public void Abnormal_unknown_class_gives_no_request()
+        => Assert.Empty(ReportService.FilterRequests(Requests(), null, Guid.NewGuid()));
+}
+
+/// <summary>F-08: when the lab moves the pickup day of an accepted request, the new day is required.</summary>
+public class F08PickupDayRuleTests
+{
+    [Fact]
+    public void Normal_new_pickup_day_is_valid()
+        => ValidationAssert.IsValid(new ChangePickupDateRequestValidator().Validate(new ChangePickupDateRequest { PickupDate = new DateTime(2026, 12, 10) }));
+
+    [Fact]
+    public void Abnormal_missing_pickup_day_is_refused()
+        => ValidationAssert.HasMessage(new ChangePickupDateRequestValidator().Validate(new ChangePickupDateRequest()), "Ngày hẹn nhận là bắt buộc");
+}

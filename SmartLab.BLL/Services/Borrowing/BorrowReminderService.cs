@@ -147,7 +147,7 @@ public class BorrowReminderService : IBorrowReminderService
         return slipIds.Count;
     }
 
-    private static bool IsOverdueReminderDay(int daysOverdue)
+    internal static bool IsOverdueReminderDay(int daysOverdue)
     {
         if (daysOverdue < 1)
             return false;
