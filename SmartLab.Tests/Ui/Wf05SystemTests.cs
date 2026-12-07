@@ -36,10 +36,19 @@ public class Wf05SystemTests(UiFixture ui) : UiTest(ui)
         await LoginAsync(page, "kho01");
         await OpenBorrowReportAsync(page);
         await Expect(page.GetByRole(AriaRole.Row).Filter(new() { HasText = classCode })).ToBeVisibleAsync();
-        await page.GetByLabel("Từ ngày").FillAsync(today.AddDays(-60).ToString("yyyy-MM-dd"));
-        await page.GetByLabel("Đến ngày").FillAsync(today.AddDays(-31).ToString("yyyy-MM-dd"));
+        var from = today.AddDays(-60);
+        var to = today.AddDays(-31);
+        static string Dmy(DateOnly d) => d.ToString("dd'/'MM'/'yyyy", System.Globalization.CultureInfo.InvariantCulture);
+        await page.GetByLabel("Từ ngày").FillAsync(from.ToString("yyyy-MM-dd"));
+        await page.GetByLabel("Đến ngày").FillAsync(to.ToString("yyyy-MM-dd"));
 
-        await Expect(page.GetByRole(AriaRole.Row).Filter(new() { HasText = classCode })).ToHaveCountAsync(0);
+        // The report has moved to the new period: nothing of the class was requested or handed over in it. The class may keep
+        // its row, because "Đang giữ" counts what is held now, not in the period.
+        await Expect(page.GetByText($"{Dmy(from)} – {Dmy(to)}")).ToBeVisibleAsync();
+        var row = page.GetByRole(AriaRole.Row).Filter(new() { HasText = classCode });
+        var cells = row.GetByRole(AriaRole.Cell);
+        await Expect(cells.Nth(1)).ToHaveTextAsync("0");   // Số đơn
+        await Expect(cells.Nth(3)).ToHaveTextAsync("0");   // Đã giao
     });
 
     [UiFact]

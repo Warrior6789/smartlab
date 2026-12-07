@@ -32,6 +32,9 @@ public abstract class UiTest(UiFixture ui)
         }
         finally
         {
+            // UI_HOLD_MS=<ms>: keep the final screen visible before closing (demo); off by default.
+            if (int.TryParse(Environment.GetEnvironmentVariable("UI_HOLD_MS"), out var hold) && hold > 0)
+                await Task.Delay(hold);
             await page.Context.CloseAsync();
         }
     }

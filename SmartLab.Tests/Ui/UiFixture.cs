@@ -27,6 +27,8 @@ public sealed class UiFixture : IAsyncLifetime
         {
             Headless = Environment.GetEnvironmentVariable("HEADED") != "1",
             Channel = string.IsNullOrWhiteSpace(channel) ? null : channel,
+            // SLOWMO=<ms>: pause before every browser action, to follow a headed run (demo); off by default.
+            SlowMo = float.TryParse(Environment.GetEnvironmentVariable("SLOWMO"), out var slowMo) ? slowMo : null,
         });
     }
 
