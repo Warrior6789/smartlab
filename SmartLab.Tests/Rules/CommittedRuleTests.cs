@@ -69,6 +69,28 @@ public class F02CatalogRuleTests
         ValidationAssert.HasMessage(result, "Loại linh kiện phải là Tiêu hao, Tái sử dụng hoặc Giá trị cao");
         ValidationAssert.HasMessage(result, "Tồn kho tối thiểu không được âm");
     }
+
+    [Fact]
+    public void Boundary_short_code_of_30_characters_is_valid_31_is_not()
+    {
+        var request = Component("ESP32 DevKit", "REUSABLE");
+        request.ShortCode = new string('E', 30);
+        ValidationAssert.IsValid(new CreateComponentRequestValidator().Validate(request));
+        request.ShortCode = new string('E', 31);
+        ValidationAssert.HasMessage(new CreateComponentRequestValidator().Validate(request), "Mã viết tắt tối đa 30 ký tự");
+    }
+
+    [Fact]
+    public void Abnormal_missing_category_and_name_and_ftp_datasheet_are_refused()
+    {
+        var request = Component("", "CONSUMABLE");
+        request.CategoryId = Guid.Empty;
+        request.DatasheetUrl = "ftp://files.example.com/a.pdf";
+        var result = new CreateComponentRequestValidator().Validate(request);
+        ValidationAssert.HasMessage(result, "Danh mục là bắt buộc");
+        ValidationAssert.HasMessage(result, "Tên linh kiện là bắt buộc");
+        ValidationAssert.HasMessage(result, "Datasheet URL không hợp lệ");
+    }
 }
 
 /// <summary>F-03: a receipt line has a quantity of 1 to 10,000; bought goods cost more than 0, gifts cost 0.</summary>
@@ -416,6 +438,14 @@ public class F20ReportPeriodRuleTests
     [Fact]
     public void Abnormal_from_after_to_is_refused()
         => Assert.Throws<BadRequestException>(() => ReportPeriod.Create(new DateTime(2026, 12, 2), new DateTime(2026, 12, 1)));
+
+    [Fact]
+    public void Boundary_one_day_period_has_utc_bounds_of_that_vietnam_day()
+    {
+        var period = ReportPeriod.Create(new DateTime(2026, 12, 7), new DateTime(2026, 12, 7));
+        Assert.Equal(new DateTime(2026, 12, 6, 17, 0, 0, DateTimeKind.Utc), period.FromUtc);
+        Assert.Equal(new DateTime(2026, 12, 7, 17, 0, 0, DateTimeKind.Utc), period.ToExclusiveUtc);
+    }
 }
 
 /// <summary>F-22: the stock report filters by a known tracking type and stock status, ignoring case and spaces.</summary>
