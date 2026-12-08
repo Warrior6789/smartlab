@@ -694,4 +694,261 @@ public class Bm04ComplianceTests
             .SumAsync(i => i.Quantity));
         Assert.Equal(5, reservedInLab);
     }
+
+    // ================================================================ Closing all remaining Partial TR & API gaps
+
+    /// <summary>BM04 v1.4 TR-02: Tracked unit receipt creates Available unit linked to receipt in compatible Cabinet; incompatible Cabinet rejected.</summary>
+    [Fact]
+    public async Task BM04_TR02_tracked_unit_receipt_link_and_compatible_cabinet()
+    {
+        var world = await _factory.WorldAsync();
+        var bad = await Api.PostAsync(world.Inventory, "/api/stock-receipts", new
+        {
+            supplierName = "Công ty Linh kiện BM04",
+            invoiceNumber = $"HD-TR02-BAD-{LabWorld.Next()}",
+            invoiceDate = DateTime.UtcNow.Date,
+            items = new[] { new { componentId = world.ArduinoId, cabinetId = world.ConsumableCabinetId, quantity = 1, unitPrice = 250000m } },
+        });
+        Assert.True((int)bad.Status is 400 or 409, $"Incompatible Cabinet must be rejected, got {bad}");
+
+        var good = await Api.OkAsync(Api.PostAsync(world.Inventory, "/api/stock-receipts", new
+        {
+            supplierName = "Công ty Linh kiện BM04",
+            invoiceNumber = $"HD-TR02-OK-{LabWorld.Next()}",
+            invoiceDate = DateTime.UtcNow.Date,
+            items = new[] { new { componentId = world.ArduinoId, cabinetId = world.ReusableCabinetId, quantity = 1, unitPrice = 250000m } },
+        }));
+        var receiptId = Api.Id(good, "receiptId");
+        var unit = await TestDb.ReadAsync(_factory, db => db.ComponentItems
+            .Where(i => db.StockReceiptItems.Any(r => r.ReceiptItemId == i.ReceiptItemId && r.ReceiptId == receiptId))
+            .Select(i => new { i.ItemId, i.Status, i.CabinetId, i.ReceiptItemId })
+            .SingleAsync());
+        Assert.Equal("Available", unit.Status);
+        Assert.Equal(world.ReusableCabinetId, unit.CabinetId);
+        Assert.NotNull(unit.ReceiptItemId);
+    }
+
+    /// <summary>BM04 v1.4 TR-03 &amp; TR-05: Untouched receipt cancelled reverses stock and ledger once; repeat cancel returns 409 with persisted state and unchanged stock/ledger.</summary>
+    [Fact]
+    public async Task BM04_TR03_TR05_untouched_receipt_cancel_reverses_once_and_repeat_denied()
+    {
+        var world = await _factory.WorldAsync();
+        var cab = await StockSteps.NewCabinetAsync(world, "CONSUMABLE");
+        var comp = await NewConsumableComponentAsync(world, world.RoomId, "Điện trở TR03-05");
+        var receiptId = Api.Id(await Api.OkAsync(ReceiveConsumableAsync(world, cab, comp, 30)), "receiptId");
+        Assert.Equal(30, await ConsumableAsync(cab, comp));
+
+        await Api.OkAsync(Api.PostAsync(world.Inventory, $"/api/stock-receipts/{receiptId}/cancel", new { reason = "Hủy phiếu chưa đụng" }));
+        Assert.Equal(0, await ConsumableAsync(cab, comp));
+        var cancelSum = await TestDb.ReadAsync(_factory, db => db.InventoryTransactions
+            .Where(t => t.ReceiptId == receiptId && t.Type == "ReceiptCancel").SumAsync(t => t.QuantityChange));
+        Assert.Equal(-30, cancelSum);
+        var cancelRowsBefore = await TestDb.ReadAsync(_factory, db => db.InventoryTransactions
+            .CountAsync(t => t.ReceiptId == receiptId && t.Type == "ReceiptCancel"));
+
+        var repeat = await Api.PostAsync(world.Inventory, $"/api/stock-receipts/{receiptId}/cancel", new { reason = "Hủy lần 2" });
+        Assert.Equal(HttpStatusCode.Conflict, repeat.Status);
+        var status = await TestDb.ReadAsync(_factory, db => db.StockReceipts.Where(r => r.ReceiptId == receiptId).Select(r => r.Status).SingleAsync());
+        Assert.Equal("Cancelled", status);
+        Assert.Equal(0, await ConsumableAsync(cab, comp));
+        var cancelRowsAfter = await TestDb.ReadAsync(_factory, db => db.InventoryTransactions
+            .CountAsync(t => t.ReceiptId == receiptId && t.Type == "ReceiptCancel"));
+        Assert.Equal(cancelRowsBefore, cancelRowsAfter);
+    }
+
+    /// <summary>BM04 v1.4 TR-07: Roster import enrolls valid students as Studying and skips duplicate enrollment on re-import.</summary>
+    [Fact]
+    public async Task BM04_TR07_roster_import_enrolls_studying_and_skips_duplicate()
+    {
+        var world = await _factory.WorldAsync();
+        var cls = await world.CreateClassAsync();
+        var n = LabWorld.Next();
+        var csv = "MSSV;Họ tên;Email;Ngành;Khóa\n"
+                  + $"R7A{n:D5};SV Roster 1;r7a{n}@example.test;SE;K20\n"
+                  + $"R7B{n:D5};SV Roster 2;r7b{n}@example.test;SE;K20\n";
+
+        async Task<ApiResult> UploadAsync()
+        {
+            var file = new ByteArrayContent(Encoding.UTF8.GetBytes(csv));
+            file.Headers.ContentType = new MediaTypeHeaderValue("text/csv");
+            return await Api.PostAsync(world.Admin, $"/api/classes/{cls.ClassId}/roster",
+                new MultipartFormDataContent { { file, "file", "roster.csv" } });
+        }
+
+        var first = await Api.OkAsync(UploadAsync());
+        Assert.Equal(2, Api.Field(first, "enrolledStudents").GetInt32());
+
+        var second = await Api.OkAsync(UploadAsync());
+        Assert.Equal(0, Api.Field(second, "enrolledStudents").GetInt32());
+        var count = await TestDb.ReadAsync(_factory, db => db.ClassStudents
+            .CountAsync(s => s.ClassId == cls.ClassId && s.Status == "Studying"));
+        Assert.Equal(2, count);
+    }
+
+    /// <summary>BM04 v1.4 TR-12, TR-13, TR-17, TR-19, TR-20: Submit links 1 Pending request; withdraw cancels request with 0 ledger; reject clears reservation; resubmit transitions Rejected → Submitted.</summary>
+    [Fact]
+    public async Task BM04_TR12_TR13_TR17_TR19_TR20_project_submit_withdraw_reject_and_resubmit()
+    {
+        var world = await _factory.WorldAsync();
+        var cls = await world.CreateClassAsync();
+        var leader = await cls.CreateStudentAsync();
+        var teamId = await cls.CreateTeamAsync(leader);
+        var projectId = await cls.CreateProjectAsync(leader, teamId, (world.ResistorId, 3));
+
+        // TR-12 & TR-17: Draft -> Submitted creates 1 linked Pending request
+        await Api.OkAsync(cls.SubmitAsync(leader, projectId));
+        var req1 = await BorrowSteps.BorrowRequestIdAsync(leader.Client, projectId);
+        Assert.Equal("Pending", await BorrowSteps.StatusAsync(leader.Client, req1));
+
+        // TR-20: Withdraw Submitted -> Draft cancels request with 0 ledger
+        await Api.OkAsync(Api.PostAsync(leader.Client, $"/api/projects/{projectId}/withdraw", new { }));
+        Assert.Equal("Cancelled", await BorrowSteps.StatusAsync(leader.Client, req1));
+        Assert.Equal(0, await TestDb.ReadAsync(_factory, db => db.InventoryTransactions.CountAsync(t => t.BorrowRequestId == req1)));
+
+        // Re-submit & Reject (TR-19: no remaining reservation)
+        await Api.OkAsync(cls.SubmitAsync(leader, projectId));
+        var req2 = await TestDb.ReadAsync(_factory, db => db.BorrowRequests
+            .Where(r => r.ProjectId == projectId && r.Status == "Pending").Select(r => r.BorrowRequestId).SingleAsync());
+        await Api.OkAsync(Api.PostAsync(cls.Lecturer, $"/api/projects/{projectId}/reject", new { reason = "Bổ sung sơ đồ khối" }));
+        Assert.Equal("Rejected", await BorrowSteps.StatusAsync(leader.Client, req2));
+        var reservedAfterReject = await TestDb.ReadAsync(_factory, db => db.BorrowItems
+            .Where(i => i.BorrowRequestId == req2 && (i.BorrowRequest.Status == "Approved" || i.BorrowRequest.Status == "Ready"))
+            .SumAsync(i => i.Quantity));
+        Assert.Equal(0, reservedAfterReject);
+
+        // TR-13: Rejected -> Submitted on resubmit
+        await Api.OkAsync(cls.SubmitAsync(leader, projectId));
+        var projAfter = await Api.OkAsync(Api.GetAsync(leader.Client, $"/api/projects/{projectId}"));
+        Assert.Equal("Submitted", Api.Text(projAfter, "status"));
+    }
+
+    /// <summary>BM04 v1.4 TR-21, TR-22, TR-24, TR-29: Approved->Cancelled releases reservation; Lab Accept sets Ready without debit; handover posts once; repeat handover denied with unchanged stock/ledger.</summary>
+    [Fact]
+    public async Task BM04_TR21_TR22_TR24_TR29_cancel_approved_accept_handover_and_repeat_denial()
+    {
+        var world = await _factory.WorldAsync();
+        var comp = await NewConsumableComponentAsync(world, world.RoomId, "IC TR21-29");
+        await Api.OkAsync(ReceiveConsumableAsync(world, world.ConsumableCabinetId, comp, 20));
+
+        // TR-22: Approved -> Cancelled releases reservation
+        var clsA = await world.CreateClassAsync();
+        var (leaderA, projA) = await clsA.SubmittedProjectAsync((comp, 4));
+        var reqA = await BorrowSteps.BorrowRequestIdAsync(leaderA.Client, projA);
+        await Api.OkAsync(BorrowSteps.ApproveAsync(clsA.Lecturer, projA));
+        await Api.OkAsync(Api.PostAsync(leaderA.Client, $"/api/borrow-requests/{reqA}/cancel", new { reason = "Hủy trước chuẩn bị" }));
+        Assert.Equal("Cancelled", await BorrowSteps.StatusAsync(leaderA.Client, reqA));
+        Assert.Equal(0, await TestDb.ReadAsync(_factory, db => db.BorrowItems
+            .Where(i => i.BorrowRequestId == reqA && (i.BorrowRequest.Status == "Approved" || i.BorrowRequest.Status == "Ready")).SumAsync(i => i.Quantity)));
+
+        // TR-21, TR-24, TR-29
+        var clsB = await world.CreateClassAsync();
+        var (leaderB, projB) = await clsB.SubmittedProjectAsync((comp, 5));
+        var reqB = await BorrowSteps.BorrowRequestIdAsync(leaderB.Client, projB);
+        await Api.OkAsync(BorrowSteps.ApproveAsync(clsB.Lecturer, projB));
+        await Api.OkAsync(BorrowSteps.LabAcceptAsync(world.LabStaff, reqB));
+        Assert.Equal("Ready", await BorrowSteps.StatusAsync(leaderB.Client, reqB));
+        Assert.Equal(20, await ConsumableAsync(world.ConsumableCabinetId, comp));
+
+        _factory.CardChecker.StudentCodeOnCard = leaderB.StudentCode;
+        var photo = Api.Id(await BorrowSteps.UploadPhotoAsync(world.LabStaff, reqB, "Issue"), "photoId");
+        await Api.OkAsync(BorrowSteps.IssueAllAsync(world, reqB, photo));
+        Assert.Equal("Borrowing", await BorrowSteps.StatusAsync(leaderB.Client, reqB));
+        Assert.Equal(15, await ConsumableAsync(world.ConsumableCabinetId, comp));
+        var txBefore = await TestDb.ReadAsync(_factory, db => db.InventoryTransactions.CountAsync(t => t.BorrowRequestId == reqB));
+
+        // TR-29: repeat handover denied; state, stock, ledger unchanged
+        var repeat = await BorrowSteps.IssueAllAsync(world, reqB, photo);
+        Assert.True((int)repeat.Status >= 400, $"Repeat handover must fail, got {repeat}");
+        Assert.Equal("Borrowing", await BorrowSteps.StatusAsync(leaderB.Client, reqB));
+        Assert.Equal(15, await ConsumableAsync(world.ConsumableCabinetId, comp));
+        Assert.Equal(txBefore, await TestDb.ReadAsync(_factory, db => db.InventoryTransactions.CountAsync(t => t.BorrowRequestId == reqB)));
+    }
+
+    /// <summary>BM04 v1.4 TR-33, TR-36, TR-38, TR-41, TR-42: Full audit lifecycle verifying snapshot/no-posting, recount clears counts, cancel Submitted denied, Lost unit retains code &amp; decrements once, repeat approve denied.</summary>
+    [Fact]
+    public async Task BM04_TR33_TR36_TR38_TR41_TR42_audit_recount_lost_code_retention_and_denials()
+    {
+        var world = await _factory.WorldAsync();
+        var cab = await StockSteps.NewCabinetAsync(world, "REUSABLE");
+        var receipt = await Api.OkAsync(Api.PostAsync(world.Inventory, "/api/stock-receipts", new
+        {
+            supplierName = "Công ty Linh kiện BM04",
+            invoiceNumber = $"HD-TR38-{LabWorld.Next()}",
+            invoiceDate = DateTime.UtcNow.Date,
+            items = new[] { new { componentId = world.ArduinoId, cabinetId = cab, quantity = 2, unitPrice = 250000m } },
+        }));
+        var receiptId = Api.Id(receipt, "receiptId");
+        var units = await TestDb.ReadAsync(_factory, db => db.ComponentItems
+            .Where(i => db.StockReceiptItems.Any(r => r.ReceiptItemId == i.ReceiptItemId && r.ReceiptId == receiptId))
+            .Select(i => new { i.ItemId, i.ItemCode })
+            .ToListAsync());
+        var target = units[0];
+
+        // TR-33: Start audit -> InProgress, no posting
+        var auditId = Api.Id(await Api.OkAsync(Api.PostAsync(world.LabStaff, "/api/inventory-audits", new { cabinetId = cab })), "auditId");
+        Assert.Equal(0, await TestDb.ReadAsync(_factory, db => db.InventoryTransactions.CountAsync(t => t.AuditId == auditId)));
+
+        // Submit -> TR-36 Recount returns to InProgress, no posting
+        await Api.OkAsync(Api.PostAsync(world.LabStaff, $"/api/inventory-audits/{auditId}/submit",
+            new { consumables = Array.Empty<object>(), missingItemIds = new[] { target.ItemId }, extras = Array.Empty<object>() }));
+        await Api.OkAsync(Api.PostAsync(world.Inventory, $"/api/inventory-audits/{auditId}/recount", new { reason = "Kiểm lại mã thiết bị" }));
+        var afterRecount = await Api.OkAsync(Api.GetAsync(world.Inventory, $"/api/inventory-audits/{auditId}"));
+        Assert.Equal("InProgress", Api.Text(afterRecount, "status"));
+        Assert.Equal("Available", await ItemStatusAsync(target.ItemId));
+        Assert.Equal(0, await TestDb.ReadAsync(_factory, db => db.InventoryTransactions.CountAsync(t => t.AuditId == auditId)));
+
+        // Re-submit -> TR-41 Cancel while Submitted denied (409), state/stock/ledger unchanged
+        await Api.OkAsync(Api.PostAsync(world.LabStaff, $"/api/inventory-audits/{auditId}/submit",
+            new { consumables = Array.Empty<object>(), missingItemIds = new[] { target.ItemId }, extras = Array.Empty<object>() }));
+        var cancelSubmitted = await Api.SendAsync(world.LabStaff, HttpMethod.Delete, $"/api/inventory-audits/{auditId}", null);
+        Assert.Equal(HttpStatusCode.Conflict, cancelSubmitted.Status);
+        Assert.Equal("Submitted", Api.Text(await Api.OkAsync(Api.GetAsync(world.Inventory, $"/api/inventory-audits/{auditId}")), "status"));
+
+        // TR-38: Approve -> Lost, retains ItemCode, single decrement linked to AuditId
+        await Api.OkAsync(Api.PostAsync(world.Inventory, $"/api/inventory-audits/{auditId}/approve", new { note = "Xác nhận mất 1 unit" }));
+        var lostUnit = await TestDb.ReadAsync(_factory, db => db.ComponentItems
+            .Where(i => i.ItemId == target.ItemId).Select(i => new { i.Status, i.ItemCode }).SingleAsync());
+        Assert.Equal("Lost", lostUnit.Status);
+        Assert.Equal(target.ItemCode, lostUnit.ItemCode);
+        var auditTxCount = await TestDb.ReadAsync(_factory, db => db.InventoryTransactions.CountAsync(t => t.AuditId == auditId));
+        Assert.Equal(1, auditTxCount);
+
+        // TR-42: Repeat approve returns 409, status & ledger count unchanged
+        var repeatApprove = await Api.PostAsync(world.Inventory, $"/api/inventory-audits/{auditId}/approve", new { note = "Duyệt lại" });
+        Assert.Equal(HttpStatusCode.Conflict, repeatApprove.Status);
+        Assert.Equal("Completed", Api.Text(await Api.OkAsync(Api.GetAsync(world.Inventory, $"/api/inventory-audits/{auditId}")), "status"));
+        Assert.Equal(auditTxCount, await TestDb.ReadAsync(_factory, db => db.InventoryTransactions.CountAsync(t => t.AuditId == auditId)));
+    }
+
+    /// <summary>BM04 v1.4 F-18-AP: Unauthorised Staff from another Lab is denied submitting an audit count (403 Forbidden).</summary>
+    [Fact]
+    public async Task BM04_F18_AP_other_lab_staff_cannot_submit_audit_count()
+    {
+        var world = await _factory.WorldAsync();
+        var cab = await StockSteps.NewCabinetAsync(world, "CONSUMABLE", 15);
+        var auditId = Api.Id(await Api.OkAsync(Api.PostAsync(world.LabStaff, "/api/inventory-audits", new { cabinetId = cab })), "auditId");
+
+        var n = LabWorld.Next();
+        var otherUser = await Api.OkAsync(Api.PostAsync(world.Admin, "/api/users", new
+        {
+            username = $"strangerstaff{n}",
+            email = $"strangerstaff{n}@smartlab.test",
+            password = ApiFactory.UserPassword,
+            fullName = $"NV Lab Khác {n}",
+            role = "LabStaff",
+        }));
+        var otherRoom = Api.Id(await Api.OkAsync(Api.PostAsync(world.Admin, "/api/lab-rooms", new { roomName = $"Lab Khác F18 {n}" })), "roomId");
+        await Api.OkAsync(Api.PostAsync(world.Admin, $"/api/lab-rooms/{otherRoom}/staff", new { userId = Api.Id(otherUser, "userId") }));
+        var otherStaff = await Api.LoginAsync(_factory, $"strangerstaff{n}", ApiFactory.UserPassword);
+
+        var attempt = await Api.PostAsync(otherStaff, $"/api/inventory-audits/{auditId}/submit", new
+        {
+            consumables = new[] { new { componentId = world.ResistorId, countedQuantity = 10 } },
+            missingItemIds = Array.Empty<Guid>(),
+            extras = Array.Empty<object>(),
+        });
+
+        Assert.Equal(HttpStatusCode.Forbidden, attempt.Status);
+        Assert.Equal("InProgress", Api.Text(await Api.OkAsync(Api.GetAsync(world.Inventory, $"/api/inventory-audits/{auditId}")), "status"));
+    }
 }
