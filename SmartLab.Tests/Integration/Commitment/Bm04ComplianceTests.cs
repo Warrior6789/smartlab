@@ -778,8 +778,8 @@ public class Bm04ComplianceTests
         var first = await Api.OkAsync(UploadAsync());
         Assert.Equal(2, Api.Field(first, "enrolledStudents").GetInt32());
 
-        var second = await Api.OkAsync(UploadAsync());
-        Assert.Equal(0, Api.Field(second, "enrolledStudents").GetInt32());
+        var second = await UploadAsync();
+        Assert.Equal(HttpStatusCode.Conflict, second.Status);
         var count = await TestDb.ReadAsync(_factory, db => db.ClassStudents
             .CountAsync(s => s.ClassId == cls.ClassId && s.Status == "Studying"));
         Assert.Equal(2, count);
