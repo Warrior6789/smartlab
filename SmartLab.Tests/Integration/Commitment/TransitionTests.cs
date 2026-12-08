@@ -1,13 +1,16 @@
 using System.Net;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using SmartLab.BLL.Services.Inventory;
+using SmartLab.DAL.UnitOfWork;
 using SmartLab.Tests.Integration.Infrastructure;
 using SmartLab.Tests.Integration.Scenario;
 
 namespace SmartLab.Tests.Integration.Commitment;
 
 /// <summary>
-/// State transitions of the main entities committed at Review 2 (TR-01 to TR-34), one API test each, invalid
-/// transitions included. The method name starts with the transition ID used in Report 5.
+/// State transitions of the main entities committed at Review 2, including rejected actions.
+/// Existing TR method names use the legacy workbook IDs. BM04V14 methods use the current commitment IDs.
 /// </summary>
 [Collection(ApiCollection.Name)]
 public class TransitionTests
@@ -30,6 +33,40 @@ public class TransitionTests
 
     private Task<string> ItemStatusAsync(Guid itemId)
         => TestDb.ReadAsync(_factory, db => db.ComponentItems.Where(i => i.ItemId == itemId).Select(i => i.Status).SingleAsync());
+
+    private Task<int> ConsumableQuantityAsync(Guid cabinetId, Guid componentId)
+        => TestDb.ReadAsync(_factory, db => db.ConsumableStocks
+            .Where(s => s.CabinetId == cabinetId && s.ComponentId == componentId)
+            .Select(s => s.Quantity).FirstOrDefaultAsync());
+
+    private Task<int> CabinetLedgerCountAsync(params Guid[] cabinetIds)
+        => TestDb.ReadAsync(_factory, db => db.InventoryTransactions
+            .CountAsync(t => t.CabinetId.HasValue && cabinetIds.Contains(t.CabinetId.Value)));
+
+    [Fact]
+    public async Task BM04V14_TR04_completed_receipt_cannot_be_cancelled_after_stock_is_moved()
+    {
+        var world = await _factory.WorldAsync();
+        var source = await StockSteps.NewCabinetAsync(world, "CONSUMABLE");
+        var destination = await StockSteps.NewCabinetAsync(world, "CONSUMABLE");
+        var receipt = await Api.OkAsync(ReceiveAsync(world, source, world.ResistorId, 40));
+        var receiptId = Api.Id(receipt, "receiptId");
+        Assert.Equal("Completed", Api.Text(receipt, "status"));
+
+        await Api.OkAsync(Api.PostAsync(world.LabStaff, "/api/consumable-stocks/move",
+            new { componentId = world.ResistorId, fromCabinetId = source, toCabinetId = destination, quantity = 12, reason = "Sắp xếp tủ" }));
+        var ledgerBefore = await CabinetLedgerCountAsync(source, destination);
+
+        var cancelled = await Api.PostAsync(world.Inventory, $"/api/stock-receipts/{receiptId}/cancel",
+            new { reason = "Muốn hủy sau khi đã chuyển tủ" });
+
+        Assert.Equal(HttpStatusCode.BadRequest, cancelled.Status);
+        var saved = await Api.OkAsync(Api.GetAsync(world.Inventory, $"/api/stock-receipts/{receiptId}"));
+        Assert.Equal("Completed", Api.Text(saved, "status"));
+        Assert.Equal(28, await ConsumableQuantityAsync(source, world.ResistorId));
+        Assert.Equal(12, await ConsumableQuantityAsync(destination, world.ResistorId));
+        Assert.Equal(ledgerBefore, await CabinetLedgerCountAsync(source, destination));
+    }
 
     // ---------------------------------------------------------------- WF-01: receipts, units, Cabinets
 
@@ -401,6 +438,55 @@ public class TransitionTests
     }
 
     [Fact]
+    public async Task BM04V14_TR23_ready_request_can_be_cancelled_and_releases_reserved_stock()
+    {
+        var world = await _factory.WorldAsync();
+        var (_, leader, requestId) = await ApprovedRequestAsync(world, (world.ResistorId, 2));
+        await Api.OkAsync(BorrowSteps.LabAcceptAsync(world.LabStaff, requestId));
+        Assert.Equal("Ready", await BorrowSteps.StatusAsync(leader.Client, requestId));
+        var availableBefore = await AvailableResistorsAsync(world);
+        var stockBefore = await ConsumableQuantityAsync(world.ConsumableCabinetId, world.ResistorId);
+        var ledgerBefore = await CabinetLedgerCountAsync(world.ConsumableCabinetId);
+
+        await Api.OkAsync(Api.PostAsync(world.LabStaff, $"/api/borrow-requests/{requestId}/cancel",
+            new { reason = "Linh kiện không còn phù hợp khi chuẩn bị giao" }));
+
+        Assert.Equal("Cancelled", await BorrowSteps.StatusAsync(leader.Client, requestId));
+        Assert.Equal(availableBefore + 2, await AvailableResistorsAsync(world));
+        Assert.Equal(stockBefore, await ConsumableQuantityAsync(world.ConsumableCabinetId, world.ResistorId));
+        Assert.Equal(ledgerBefore, await CabinetLedgerCountAsync(world.ConsumableCabinetId));
+    }
+
+    [Fact]
+    public async Task BM04V14_TR28_lab_accept_is_refused_while_request_is_pending()
+    {
+        var world = await _factory.WorldAsync();
+        var cls = await world.CreateClassAsync();
+        var (leader, projectId) = await cls.SubmittedProjectAsync((world.ResistorId, 2));
+        var requestId = await BorrowSteps.BorrowRequestIdAsync(leader.Client, projectId);
+        Assert.Equal("Pending", await BorrowSteps.StatusAsync(leader.Client, requestId));
+        var availableBefore = await AvailableResistorsAsync(world);
+        var stockBefore = await ConsumableQuantityAsync(world.ConsumableCabinetId, world.ResistorId);
+        var ledgerBefore = await CabinetLedgerCountAsync(world.ConsumableCabinetId);
+
+        var result = await BorrowSteps.LabAcceptAsync(world.LabStaff, requestId);
+
+        Assert.Equal(HttpStatusCode.Conflict, result.Status);
+        Assert.Equal("Pending", await BorrowSteps.StatusAsync(leader.Client, requestId));
+        Assert.Equal(availableBefore, await AvailableResistorsAsync(world));
+        Assert.Equal(stockBefore, await ConsumableQuantityAsync(world.ConsumableCabinetId, world.ResistorId));
+        Assert.Equal(ledgerBefore, await CabinetLedgerCountAsync(world.ConsumableCabinetId));
+    }
+
+    private async Task<int> AvailableResistorsAsync(LabWorld world)
+    {
+        using var scope = _factory.Services.CreateScope();
+        var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var available = await RoomStock.GetAvailableAsync(unitOfWork, world.RoomId, new[] { world.ResistorId }, CancellationToken.None);
+        return available.GetValueOrDefault(world.ResistorId);
+    }
+
+    [Fact]
     public async Task TR26_borrowing_request_cannot_be_cancelled()
     {
         var world = await _factory.WorldAsync();
@@ -478,6 +564,42 @@ public class TransitionTests
 
     private static async Task<string> AuditStatusAsync(LabWorld world, Guid auditId)
         => Api.Text(await Api.OkAsync(Api.GetAsync(world.Inventory, $"/api/inventory-audits/{auditId}")), "status");
+
+    [Fact]
+    public async Task BM04V14_TR40_audit_approval_is_refused_before_submission()
+    {
+        var world = await _factory.WorldAsync();
+        var cabinetId = await StockSteps.NewCabinetAsync(world, "CONSUMABLE", 12);
+        var auditId = await StartAuditAsync(world, cabinetId);
+        Assert.Equal("InProgress", await AuditStatusAsync(world, auditId));
+        var ledgerBefore = await CabinetLedgerCountAsync(cabinetId);
+
+        var result = await Api.PostAsync(world.Inventory, $"/api/inventory-audits/{auditId}/approve", new { note = "Duyệt trước khi gửi" });
+
+        Assert.Equal(HttpStatusCode.Conflict, result.Status);
+        Assert.Equal("InProgress", await AuditStatusAsync(world, auditId));
+        Assert.Equal(12, await ConsumableQuantityAsync(cabinetId, world.ResistorId));
+        Assert.Equal(ledgerBefore, await CabinetLedgerCountAsync(cabinetId));
+    }
+
+    [Fact]
+    public async Task BM04V14_TR43_completed_audit_cannot_be_cancelled()
+    {
+        var world = await _factory.WorldAsync();
+        var cabinetId = await StockSteps.NewCabinetAsync(world, "CONSUMABLE", 12);
+        var auditId = await StartAuditAsync(world, cabinetId);
+        await Api.OkAsync(SubmitAsync(world, auditId, 11));
+        await Api.OkAsync(Api.PostAsync(world.Inventory, $"/api/inventory-audits/{auditId}/approve", new { note = "Chốt số đếm" }));
+        Assert.Equal("Completed", await AuditStatusAsync(world, auditId));
+        var ledgerBefore = await CabinetLedgerCountAsync(cabinetId);
+
+        var result = await Api.SendAsync(world.LabStaff, HttpMethod.Delete, $"/api/inventory-audits/{auditId}", null);
+
+        Assert.Equal(HttpStatusCode.Conflict, result.Status);
+        Assert.Equal("Completed", await AuditStatusAsync(world, auditId));
+        Assert.Equal(11, await ConsumableQuantityAsync(cabinetId, world.ResistorId));
+        Assert.Equal(ledgerBefore, await CabinetLedgerCountAsync(cabinetId));
+    }
 
     [Fact]
     public async Task TR30_audit_is_started_in_progress()
