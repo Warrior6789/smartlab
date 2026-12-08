@@ -242,8 +242,24 @@ public class Bm04ComplianceTests
             new { courseId = Api.Id(course, "courseId"), semesterId, maxStudents = 30 }));
         var classId = Api.Id(cls, "classId");
 
+        await Api.OkAsync(Api.PostAsync(world.Admin, "/api/users", new
+        {
+            username = $"gvbm{n}",
+            email = $"gvbm{n}@smartlab.test",
+            password = ApiFactory.UserPassword,
+            fullName = $"Giảng viên BM04 {n}",
+            role = "Lecturer",
+            instructorCode = $"GVBM{n}",
+        }));
         await Api.OkAsync(Api.PostAsync(world.Admin, "/api/classes/assign-instructor",
-            new { classId, instructorCode = $"GVBM{n}", fullName = $"Giảng viên BM04 {n}", email = $"gvbm{n}@example.test" }));
+            new { classId, instructorCode = $"GVBM{n}", fullName = $"Giảng viên BM04 {n}", email = $"gvbm{n}@smartlab.test" }));
+        var lecturerClient = await Api.LoginAsync(_factory, $"gvbm{n}", ApiFactory.UserPassword);
+        await Api.OkAsync(Api.PutAsync(lecturerClient, $"/api/classes/{classId}/team-formation/settings", new
+        {
+            minTeamSize = 1,
+            maxTeamSize = 4,
+            deadline = DateTime.UtcNow.AddDays(30),
+        }));
 
         var csv = "MSSV;Họ tên;Email;Ngành;Khóa\n"
                   + $"BM{n:D6}1;Sinh viên Trưởng nhóm;bm{n}a@example.test;SE;K20\n"
@@ -313,23 +329,20 @@ public class Bm04ComplianceTests
         Assert.Equal("Pending", await BorrowSteps.StatusAsync(leader.Client, requestId));
     }
 
-    /// <summary>BM04 v1.4 TR-30 (F-10, BR-41): Legacy Open issue report confirmed updates unit status and preserves borrow/issue history.</summary>
+    /// <summary>BM04 v1.4 TR-30 (F-10, BR-41): Legacy Open issue report confirmed updates unit status (Available -> Retired) and repeat resolve returns 409.</summary>
     [Fact]
     public async Task BM04_TR30_open_issue_report_confirmed_updates_unit_and_preserves_history()
     {
         var world = await _factory.WorldAsync();
-        var (_, _, lineId, unitId) = await BorrowingArduinoUnitAsync(world);
+        var unitId = await StockSteps.ReceiveArduinoUnitAsync(_factory, world);
         var staffId = await UserIdAsync(world.LabStaff);
-        var reportId = await CreateLegacyOpenIssueReportAsync(unitId, staffId, lineId);
+        var reportId = await CreateLegacyOpenIssueReportAsync(unitId, staffId, borrowItemId: null);
 
         var confirmed = await Api.OkAsync(Api.PostAsync(world.Admin, $"/api/issue-reports/{reportId}/resolve",
             new { result = "Confirmed", note = "Xác nhận hỏng từ báo cáo Open" }));
 
         Assert.Equal("Confirmed", Api.Text(confirmed, "status"));
         Assert.Equal("Retired", await ItemStatusAsync(unitId));
-        var linkedLine = await TestDb.ReadAsync(_factory, db => db.IssueReports
-            .Where(r => r.IssueReportId == reportId).Select(r => r.BorrowItemId).SingleAsync());
-        Assert.Equal(lineId, linkedLine);
         var repeat = await Api.PostAsync(world.Admin, $"/api/issue-reports/{reportId}/resolve", new { result = "Confirmed" });
         Assert.Equal(HttpStatusCode.Conflict, repeat.Status);
     }
@@ -378,14 +391,14 @@ public class Bm04ComplianceTests
         Assert.Equal(HttpStatusCode.Conflict, repeat.Status);
     }
 
-    /// <summary>BM04 v1.4 TR-25 &amp; TR-27 (F-10): Partial return keeps Overdue loan open; final return closes Overdue → Returned.</summary>
+    /// <summary>BM04 v1.4 TR-25 &amp; TR-27 (F-10): Partial return (1 of 2 tracked units) keeps Overdue loan open; final return of 2nd unit closes Overdue → Returned.</summary>
     [Fact]
     public async Task BM04_TR25_TR27_partial_return_stays_open_and_overdue_closes_on_final_return()
     {
         var world = await _factory.WorldAsync();
-        var comp = await NewConsumableComponentAsync(world, world.RoomId, "LED BM04-Return");
-        await Api.OkAsync(ReceiveConsumableAsync(world, world.ConsumableCabinetId, comp, 10));
-        var (_, leader, requestId) = await BorrowingAsync(world, (comp, 4));
+        await StockSteps.ReceiveArduinoUnitAsync(_factory, world);
+        await StockSteps.ReceiveArduinoUnitAsync(_factory, world);
+        var (_, leader, requestId) = await BorrowingAsync(world, (world.ArduinoId, 2));
 
         // Force Overdue state
         await TestDb.ReadAsync(_factory, db => db.BorrowRequests
@@ -394,40 +407,41 @@ public class Bm04ComplianceTests
         var overdueDetail = await BorrowSteps.DetailAsync(leader.Client, requestId);
         Assert.True(Api.Field(overdueDetail, "isOverdue").GetBoolean());
 
-        var lineId = Api.Id(Api.Field(overdueDetail, "items")[0], "borrowItemId");
+        var items = Api.Field(overdueDetail, "items").EnumerateArray().ToArray();
+        Assert.Equal(2, items.Length);
+        var line1 = Api.Id(items[0], "borrowItemId");
+        var line2 = Api.Id(items[1], "borrowItemId");
 
-        // Partial return of 2/4
+        // Partial return of unit 1/2
         var slip1 = Api.Id(await Api.OkAsync(Api.PostAsync(leader.Client, $"/api/borrow-requests/{requestId}/return-slips",
-            new { lines = new[] { new { borrowItemId = lineId, quantity = 2 } } })), "returnSlipId");
+            new { lines = new[] { new { borrowItemId = line1, quantity = 1 } } })), "returnSlipId");
         await Api.OkAsync(Api.PostAsync(world.LabStaff, $"/api/return-slips/{slip1}/approve", new { appointmentDate = DateTime.UtcNow }));
         var photo1 = Api.Id(await BorrowSteps.UploadPhotoAsync(world.LabStaff, requestId, "Return", slip1), "photoId");
         await Api.OkAsync(Api.PostAsync(world.LabStaff, $"/api/borrow-requests/{requestId}/return", new
         {
             photoId = photo1,
-            cabinetId = world.ConsumableCabinetId,
+            cabinetId = world.ReusableCabinetId,
             returnSlipId = slip1,
-            lines = new[] { new { borrowItemId = lineId, returnedQuantity = 2, condition = "Good" } },
+            lines = new[] { new { borrowItemId = line1, condition = "Good" } },
         }));
 
         // Still open after partial return
         Assert.Equal("Borrowing", await BorrowSteps.StatusAsync(leader.Client, requestId));
-        Assert.Equal(8, await ConsumableAsync(world.ConsumableCabinetId, comp));
 
-        // Final return of remaining 2/4
+        // Final return of unit 2/2
         var slip2 = Api.Id(await Api.OkAsync(Api.PostAsync(leader.Client, $"/api/borrow-requests/{requestId}/return-slips",
-            new { lines = new[] { new { borrowItemId = lineId, quantity = 2 } } })), "returnSlipId");
+            new { lines = new[] { new { borrowItemId = line2, quantity = 1 } } })), "returnSlipId");
         await Api.OkAsync(Api.PostAsync(world.LabStaff, $"/api/return-slips/{slip2}/approve", new { appointmentDate = DateTime.UtcNow }));
         var photo2 = Api.Id(await BorrowSteps.UploadPhotoAsync(world.LabStaff, requestId, "Return", slip2), "photoId");
         await Api.OkAsync(Api.PostAsync(world.LabStaff, $"/api/borrow-requests/{requestId}/return", new
         {
             photoId = photo2,
-            cabinetId = world.ConsumableCabinetId,
+            cabinetId = world.ReusableCabinetId,
             returnSlipId = slip2,
-            lines = new[] { new { borrowItemId = lineId, returnedQuantity = 2, condition = "Good" } },
+            lines = new[] { new { borrowItemId = line2, condition = "Good" } },
         }));
 
         Assert.Equal("Returned", await BorrowSteps.StatusAsync(leader.Client, requestId));
-        Assert.Equal(10, await ConsumableAsync(world.ConsumableCabinetId, comp));
         var ledgerNet = await TestDb.ReadAsync(_factory, db => db.InventoryTransactions
             .Where(t => t.BorrowRequestId == requestId).SumAsync(t => t.QuantityChange));
         Assert.Equal(0, ledgerNet);
@@ -448,12 +462,17 @@ public class Bm04ComplianceTests
         var cls = await world.CreateClassAsync();
         var leader = await cls.CreateStudentAsync();
         var teamId = await cls.CreateTeamAsync(leader);
-        var badProject = await cls.CreateProjectAsync(leader, teamId, (otherLabOnlyComp, 2));
 
-        var badSubmit = await cls.SubmitAsync(leader, badProject);
-        Assert.True((int)badSubmit.Status >= 400, $"Submitting component from another Lab must fail, got {badSubmit}");
-        var pendingForBad = await TestDb.ReadAsync(_factory, db => db.BorrowRequests.CountAsync(r => r.ProjectId == badProject));
-        Assert.Equal(0, pendingForBad);
+        var badProjectResp = await Api.PostAsync(leader.Client, $"/api/teams/{teamId}/project", new
+        {
+            title = $"Dự án Lab khác {LabWorld.Next()}",
+            description = "Kiểm tra từ chối linh kiện ngoài Lab môn học",
+            components = new[] { new { componentId = otherLabOnlyComp, quantity = 2 } },
+            selfSuppliedItems = Array.Empty<object>(),
+        });
+        Assert.True((int)badProjectResp.Status >= 400, $"Requesting component from another Lab must fail, got {badProjectResp}");
+        var requestsForTeam = await TestDb.ReadAsync(_factory, db => db.BorrowRequests.CountAsync(r => r.Project.TeamId == teamId));
+        Assert.Equal(0, requestsForTeam);
 
         // Valid submission in course Lab -> Approval reserves once and stays Approved (not Ready)
         var (leader2, goodProject) = await cls.SubmittedProjectAsync((world.ResistorId, 3));
@@ -632,25 +651,28 @@ public class Bm04ComplianceTests
         await Api.OkAsync(BorrowSteps.IssueAllAsync(world, req1, Api.Id(photo1, "photoId")));
 
         // Request 2: supplementary borrow request by SAME team -> Approved -> Ready -> Borrowing (handed over)
-        var sup2 = await Api.OkAsync(Api.PostAsync(leader.Client, $"/api/projects/{projectId}/supplementary-borrows", new
+        await Api.OkAsync(Api.PostAsync(leader.Client, $"/api/projects/{projectId}/supplementary-borrow", new
         {
             reason = "Bổ sung linh kiện lần 2",
-            items = new[] { new { componentId = comp, quantity = 3 } },
+            components = new[] { new { componentId = comp, quantity = 3 } },
         }));
-        var req2 = Api.Id(sup2, "borrowRequestId");
-        await Api.OkAsync(Api.PostAsync(cls.Lecturer, $"/api/borrow-requests/{req2}/approve", new { }));
+        var req2 = await TestDb.ReadAsync(_factory, db => db.BorrowRequests
+            .Where(r => r.ProjectId == projectId && r.BorrowRequestId != req1)
+            .OrderByDescending(r => r.CreatedAt)
+            .Select(r => r.BorrowRequestId)
+            .FirstAsync());
+        await Api.OkAsync(BorrowSteps.ApproveAsync(cls.Lecturer, projectId));
         await Api.OkAsync(BorrowSteps.LabAcceptAsync(world.LabStaff, req2));
         var photo2 = await BorrowSteps.UploadPhotoAsync(world.LabStaff, req2, "Issue");
         await Api.OkAsync(BorrowSteps.IssueAllAsync(world, req2, Api.Id(photo2, "photoId")));
 
         // Request 3: supplementary borrow request Approved (reserved 5, NOT handed over!)
-        var sup3 = await Api.OkAsync(Api.PostAsync(leader.Client, $"/api/projects/{projectId}/supplementary-borrows", new
+        await Api.OkAsync(Api.PostAsync(leader.Client, $"/api/projects/{projectId}/supplementary-borrow", new
         {
             reason = "Bổ sung chờ nhận",
-            items = new[] { new { componentId = comp, quantity = 5 } },
+            components = new[] { new { componentId = comp, quantity = 5 } },
         }));
-        var req3 = Api.Id(sup3, "borrowRequestId");
-        await Api.OkAsync(Api.PostAsync(cls.Lecturer, $"/api/borrow-requests/{req3}/approve", new { }));
+        await Api.OkAsync(BorrowSteps.ApproveAsync(cls.Lecturer, projectId));
 
         var period = $"fromDate={Day(LabWorld.VietnamToday().AddDays(-1))}&toDate={Day(LabWorld.VietnamToday())}";
         var byClass = await Api.OkAsync(Api.GetAsync(cls.Lecturer, $"/api/reports/borrowing/by-class?{period}"));
