@@ -471,7 +471,7 @@ public class Bm04ComplianceTests
             selfSuppliedItems = Array.Empty<object>(),
         });
         Assert.True((int)badProjectResp.Status >= 400, $"Requesting component from another Lab must fail, got {badProjectResp}");
-        var requestsForTeam = await TestDb.ReadAsync(_factory, db => db.BorrowRequests.CountAsync(r => r.Project.TeamId == teamId));
+        var requestsForTeam = await TestDb.ReadAsync(_factory, db => db.BorrowRequests.CountAsync(r => r.Project != null && r.Project.TeamId == teamId));
         Assert.Equal(0, requestsForTeam);
 
         // Valid submission in course Lab -> Approval reserves once and stays Approved (not Ready)
@@ -658,9 +658,8 @@ public class Bm04ComplianceTests
         }));
         var req2 = await TestDb.ReadAsync(_factory, db => db.BorrowRequests
             .Where(r => r.ProjectId == projectId && r.BorrowRequestId != req1)
-            .OrderByDescending(r => r.CreatedAt)
             .Select(r => r.BorrowRequestId)
-            .FirstAsync());
+            .SingleAsync());
         await Api.OkAsync(BorrowSteps.ApproveAsync(cls.Lecturer, projectId));
         await Api.OkAsync(BorrowSteps.LabAcceptAsync(world.LabStaff, req2));
         var photo2 = await BorrowSteps.UploadPhotoAsync(world.LabStaff, req2, "Issue");
