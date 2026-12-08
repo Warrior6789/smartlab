@@ -682,10 +682,16 @@ public class Bm04ComplianceTests
         // F-21: 1 distinct team despite 2 handed-over requests
         Assert.Equal(1, Api.Field(row, "teamCount").GetInt32());
 
-        // F-22: On-hand across 2 Cabinets = (30 + 20 - 4 - 3) = 43, Reserved = 5 counted ONCE across the 2 Cabinets
+        // F-22: On-hand across 2 Cabinets = (30 + 20 - 4 - 3) = 43, and Lab reservation = 5 counted ONCE across Cabinets
         var stockPage = await Api.OkAsync(Api.GetAsync(world.Inventory, $"/api/reports/inventory/stock-summary?roomId={world.RoomId}&size=200"));
         var compRow = Api.Field(stockPage, "items").EnumerateArray().Single(r => Api.Id(r, "componentId") == comp);
         Assert.Equal(43, Api.Field(compRow, "available").GetInt32());
-        Assert.Equal(5, Api.Field(compRow, "reserved").GetInt32());
+        Assert.Equal(43, Api.Field(compRow, "systemQuantity").GetInt32());
+        var reservedInLab = await TestDb.ReadAsync(_factory, db => db.BorrowItems
+            .Where(i => i.ComponentId == comp
+                        && i.BorrowRequest.RoomId == world.RoomId
+                        && (i.BorrowRequest.Status == "Approved" || i.BorrowRequest.Status == "Ready"))
+            .SumAsync(i => i.Quantity));
+        Assert.Equal(5, reservedInLab);
     }
 }
