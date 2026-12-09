@@ -36,7 +36,7 @@ public class Wf01SystemTests(UiFixture ui) : UiTest(ui)
         Assert.Equal("CONSUMABLE", cabinet.TrackingType);
         Assert.Equal("ACTIVE", cabinet.Status.ToUpperInvariant());
         Assert.Matches(@"^LAB-01-T\d+$", cabinet.CabinetCode);
-        await Expect(row).ToContainTextAsync("Hoạt động");
+        await Expect(row).ToContainTextAsync("Đang hoạt động");
     });
 
     [UiFact]

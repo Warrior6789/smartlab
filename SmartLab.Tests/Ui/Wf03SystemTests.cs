@@ -53,8 +53,9 @@ public class Wf03SystemTests(UiFixture ui) : UiTest(ui)
         var leaderB = await cls.CreateStudentAsync();
         var friend = await cls.CreateStudentAsync();
         var otherLeader = await otherCls.CreateStudentAsync();
+        var friendEmail = await DbAsync(db => db.Users.Where(u => u.UserId == friend.UserId).Select(u => u.Email).SingleAsync());
         await Api.OkAsync(Api.PostAsync(world.Admin, $"/api/classes/{otherCls.ClassId}/students",
-            new { studentCode = friend.StudentCode, fullName = "Bạn khác lớp", email = $"other_{friend.StudentCode.ToLower()}@smartlab.test" }));
+            new { studentCode = friend.StudentCode, fullName = "Bạn khác lớp", email = friendEmail }));
         var teamA = await cls.CreateTeamAsync(leaderA);
         var teamB = await cls.CreateTeamAsync(leaderB);
         var otherTeam = await otherCls.CreateTeamAsync(otherLeader);

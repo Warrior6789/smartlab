@@ -144,8 +144,14 @@ public class Wf05SystemTests(UiFixture ui) : UiTest(ui)
         await Web.SelectAsync(page, "Hiện", "Hết hàng");
         await page.GetByRole(AriaRole.Textbox, new() { Name = "Tìm tên, mã linh kiện..." }).First.FillAsync(name);
         await Expect(page.GetByRole(AriaRole.Row).Filter(new() { HasText = name })).ToContainTextAsync("Hết hàng");
+        // Verify 2-cabinet consumable aggregates 3+2=5 once across cabinets and single Lab-level reservation == 5
+        await Web.SelectAsync(page, "Hiện", "Tất cả");
         await page.GetByRole(AriaRole.Textbox, new() { Name = "Tìm tên, mã linh kiện..." }).First.FillAsync(consName);
-        await Expect(page.GetByRole(AriaRole.Row).Filter(new() { HasText = consName })).ToContainTextAsync("Hết hàng");
+        await Expect(page.GetByRole(AriaRole.Row).Filter(new() { HasText = consName })).ToContainTextAsync("5 cái");
+        var reservedInLab = await DbAsync(db => db.BorrowItems
+            .Where(i => i.ComponentId == consId && i.BorrowRequest.RoomId == world.RoomId && (i.BorrowRequest.Status == "Approved" || i.BorrowRequest.Status == "Ready"))
+            .SumAsync(i => i.Quantity));
+        Assert.Equal(5, reservedInLab);
     });
 
     private static async Task OpenBorrowReportAsync(IPage page)
