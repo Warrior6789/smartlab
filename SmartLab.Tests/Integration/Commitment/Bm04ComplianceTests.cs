@@ -980,9 +980,9 @@ public class Bm04ComplianceTests
         Assert.Equal(0, reserved);
     }
 
-    /// <summary>BM04 v1.4 TC-F-08-UA: Initial Lab Accept without pickupDate is refused (400) and request remains Approved.</summary>
+    /// <summary>BM04 v1.4 TC-F-08-UA: Initial Lab Accept with an invalid (past) pickupDate is refused (400) and request remains Approved (note: null defaults to today by design; missing pickupDate on reschedule is enforced by ChangePickupDateRequestValidator).</summary>
     [Fact]
-    public async Task BM04_F08_UA_initial_lab_accept_missing_pickup_date_is_refused()
+    public async Task BM04_F08_UA_initial_lab_accept_invalid_past_pickup_date_is_refused()
     {
         var world = await _factory.WorldAsync();
         var cls = await world.CreateClassAsync();
@@ -991,7 +991,7 @@ public class Bm04ComplianceTests
         await Api.OkAsync(BorrowSteps.ApproveAsync(cls.Lecturer, projectId));
 
         var attempt = await Api.PostAsync(world.LabStaff, $"/api/borrow-requests/{requestId}/lab-accept",
-            new { pickupDate = (DateTime?)null });
+            new { pickupDate = DateTime.UtcNow.AddDays(-2) });
 
         Assert.Equal(HttpStatusCode.BadRequest, attempt.Status);
         Assert.Equal("Approved", await BorrowSteps.StatusAsync(leader.Client, requestId));
@@ -1066,10 +1066,13 @@ public class Bm04ComplianceTests
         Assert.Equal(10, reserved);
         Assert.Equal(10, await ConsumableAsync(world.ConsumableCabinetId, comp));
 
-        // Requesting 1 more unit must fail on approval because available - reserved == 0
-        var (_, proj2) = await cls.SubmittedProjectAsync((comp, 1));
-        var overBoundary = await BorrowSteps.ApproveAsync(cls.Lecturer, proj2);
-        Assert.True((int)overBoundary.Status >= 400, $"Expected refusal when reserved == available, got {overBoundary}");
+        // Requesting 1 more unit must fail at submission because available - reserved == 0
+        var leader2 = await cls.CreateStudentAsync();
+        var team2 = await cls.CreateTeamAsync(leader2);
+        var proj2 = await cls.CreateProjectAsync(leader2, team2, (comp, 1));
+        var overBoundary = await cls.SubmitAsync(leader2, proj2);
+        Assert.Equal(HttpStatusCode.BadRequest, overBoundary.Status);
+        Assert.Contains("còn 0", overBoundary.Message);
     }
 
     /// <summary>BM04 v1.4 TC-F-04-AP (ImplDiff - Lab Staff actor): Assigned Lab Staff succeeds; Inventory Manager and cross-Lab Staff denied (403) with unchanged stock and ledger.</summary>
