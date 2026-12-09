@@ -537,3 +537,28 @@ public class F08PickupDayRuleTests
     public void Abnormal_missing_pickup_day_is_refused()
         => ValidationAssert.HasMessage(new ChangePickupDateRequestValidator().Validate(new ChangePickupDateRequest()), "Ngày hẹn nhận là bắt buộc");
 }
+
+/// <summary>BM04 v1.4 TC-F-05-UB: Exact team-size boundary values (1..10) and min &gt; max validation.</summary>
+public class F05TeamSizeBoundaryRuleTests
+{
+    private static SmartLab.BLL.DTOs.Teamwork.UpdateTeamFormationSettingsRequest Settings(int min, int max) => new()
+    {
+        MinTeamSize = min,
+        MaxTeamSize = max,
+        Deadline = DateTime.UtcNow.AddDays(7),
+    };
+
+    [Theory]
+    [InlineData(1, 1)]
+    [InlineData(1, 10)]
+    [InlineData(10, 10)]
+    public void Boundary_min_1_and_max_10_are_valid(int min, int max)
+        => ValidationAssert.IsValid(new SmartLab.BLL.Validators.Teamwork.UpdateTeamFormationSettingsRequestValidator().Validate(Settings(min, max)));
+
+    [Theory]
+    [InlineData(0, 5)]
+    [InlineData(1, 11)]
+    [InlineData(5, 4)]
+    public void Boundary_outside_1_to_10_or_min_greater_than_max_are_refused(int min, int max)
+        => Assert.False(new SmartLab.BLL.Validators.Teamwork.UpdateTeamFormationSettingsRequestValidator().Validate(Settings(min, max)).IsValid);
+}

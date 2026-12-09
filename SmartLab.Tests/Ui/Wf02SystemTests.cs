@@ -27,9 +27,11 @@ public class Wf02SystemTests(UiFixture ui) : UiTest(ui)
 
         await Expect(dialog).ToBeHiddenAsync();
         await Expect(page.GetByRole(AriaRole.Row).Filter(new() { HasText = code })).ToBeVisibleAsync();
-        var cls = await DbAsync(db => db.Classes.SingleAsync(c => c.ClassCode == code));
+        var cls = await DbAsync(db => db.Classes.Include(c => c.Course).Include(c => c.Semester).SingleAsync(c => c.ClassCode == code));
         Assert.Equal(world.CourseId, cls.CourseId);
+        Assert.Equal(world.RoomId, cls.Course.RoomId);
         Assert.Equal(world.SemesterId, cls.SemesterId);
+        Assert.True(cls.Semester.IsActive);
         Assert.Equal(25, cls.MaxStudents);
     });
 
@@ -120,9 +122,9 @@ public class Wf02SystemTests(UiFixture ui) : UiTest(ui)
         await page.GetByRole(AriaRole.Button, new() { Name = "Tải lên & Ghi danh" }).ClickAsync();
         await Web.ConfirmIfAskedAsync(page);
 
-        await EventuallyAsync(() => DbAsync(db => db.ClassStudents.CountAsync(s => s.ClassId == classId)), 2);
+        await EventuallyAsync(() => DbAsync(db => db.ClassStudents.CountAsync(s => s.ClassId == classId && s.Status == "Studying")), 2);
         var codes = await DbAsync(db => db.StudentProfiles
-            .Where(p => db.ClassStudents.Any(s => s.ClassId == classId && s.StudentId == p.StudentProfileId))
+            .Where(p => db.ClassStudents.Any(s => s.ClassId == classId && s.Status == "Studying" && s.StudentId == p.StudentProfileId))
             .Select(p => p.StudentCode).ToListAsync());
         Assert.Equal(new[] { $"SE{900000 + a}", $"SE{900000 + b}" }.Order(), codes.Order());
     });

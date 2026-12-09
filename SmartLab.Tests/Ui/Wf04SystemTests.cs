@@ -39,8 +39,10 @@ public class Wf04SystemTests(UiFixture ui) : UiTest(ui)
         await page.GetByRole(AriaRole.Button, new() { Name = "Lưu tạm" }).ClickAsync();
 
         await EventuallyAsync(async () => (await DbAsync(db => db.InventoryAudits.Where(a => a.AuditId == auditId).Select(a => a.Draft).SingleAsync()))?.Contains("7") == true, true);
+        await page.ReloadAsync();
         Assert.Equal("InProgress", await AuditStatusAsync(auditId));
         Assert.Equal(10, await ResistorsAsync(cabinetId));
+        Assert.Equal(0, await DbAsync(db => db.InventoryTransactions.CountAsync(t => t.AuditId == auditId)));
     });
 
     [UiFact]
@@ -88,6 +90,8 @@ public class Wf04SystemTests(UiFixture ui) : UiTest(ui)
 
         await EventuallyAsync(() => AuditStatusAsync(auditId), "Completed");
         Assert.Equal(8, await ResistorsAsync(cabinetId));
+        var adj = await DbAsync(db => db.InventoryTransactions.Where(t => t.AuditId == auditId).SumAsync(t => t.QuantityChange));
+        Assert.Equal(-2, adj);
     });
 
     [UiFact]
@@ -104,6 +108,9 @@ public class Wf04SystemTests(UiFixture ui) : UiTest(ui)
 
         await EventuallyAsync(() => AuditStatusAsync(auditId), "InProgress");
         Assert.Equal(10, await ResistorsAsync(cabinetId));
+        var audit = await DbAsync(db => db.InventoryAudits.SingleAsync(a => a.AuditId == auditId));
+        Assert.Contains("Chênh lệch lớn", audit.ReviewNote ?? "");
+        Assert.Equal(0, await DbAsync(db => db.InventoryTransactions.CountAsync(t => t.AuditId == auditId)));
     });
 
     /// <summary>Chooses the resistor in the count list and types the counted quantity.</summary>

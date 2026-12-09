@@ -78,9 +78,13 @@ public class Wf01SystemTests(UiFixture ui) : UiTest(ui)
         await Expect(page).Not.ToHaveURLAsync(new Regex("/components/new$"));
         var component = await DbAsync(db => db.Components.SingleAsync(c => c.ComponentName == name));
         Assert.Equal("HIGH_VALUE", component.TrackingType);
+        Assert.False(string.IsNullOrWhiteSpace(component.ComponentCode));
         Assert.True(component.IsActive);
         var world = await WorldAsync();
         Assert.True(await DbAsync(db => db.LabRoomComponents.AnyAsync(l => l.ComponentId == component.ComponentId && l.RoomId == world.RoomId)));
+        // Reopen persisted record in Web UI to verify saved details (BM04 TC-F-02-SM)
+        await page.GotoAsync($"/class-setup/admin/components/{component.ComponentId}/edit");
+        await Expect(page.GetByLabel("Tên linh kiện")).ToHaveValueAsync(name);
     });
 
     [UiFact]
@@ -119,6 +123,11 @@ public class Wf01SystemTests(UiFixture ui) : UiTest(ui)
 
         await EventuallyAsync(() => DbAsync(db => db.ConsumableStocks
             .Where(s => s.ComponentId == componentId && s.CabinetId == world.ConsumableCabinetId).SumAsync(s => s.Quantity)), 40);
+        // Verify linked Receipt ledger transaction (BM04 TC-F-03-SM)
+        var receiptTx = await DbAsync(db => db.InventoryTransactions
+            .Where(t => t.ComponentId == componentId && t.CabinetId == world.ConsumableCabinetId && t.Type == "Receipt" && t.ReceiptId != null)
+            .SumAsync(t => t.QuantityChange));
+        Assert.Equal(40, receiptTx);
     });
 
     [UiFact]
@@ -160,8 +169,12 @@ public class Wf01SystemTests(UiFixture ui) : UiTest(ui)
         await dialog.GetByRole(AriaRole.Button, new() { Name = "Chuyển tủ" }).ClickAsync();
 
         await Expect(dialog).ToBeHiddenAsync();
-        Assert.Equal(18, await StockAsync(componentId, world.ConsumableCabinetId));
-        Assert.Equal(12, await StockAsync(componentId, targetId));
+        var srcQty = await StockAsync(componentId, world.ConsumableCabinetId);
+        var dstQty = await StockAsync(componentId, targetId);
+        Assert.Equal(18, srcQty);
+        Assert.Equal(12, dstQty);
+        Assert.Equal(30, srcQty + dstQty);
+        Assert.True(await DbAsync(db => db.InventoryTransactions.AnyAsync(t => t.ComponentId == componentId && t.CabinetId == targetId && t.QuantityChange == 12)));
     });
 
     [UiFact]
@@ -184,6 +197,8 @@ public class Wf01SystemTests(UiFixture ui) : UiTest(ui)
 
         await Expect(dialog).ToBeHiddenAsync();
         await EventuallyAsync(() => DbAsync(db => db.ComponentItems.Where(i => i.ItemId == item.ItemId).Select(i => i.CabinetId).SingleAsync()), targetId);
+        Assert.Equal(0, await DbAsync(db => db.ComponentItems.CountAsync(i => i.ItemId == item.ItemId && i.CabinetId == world.ReusableCabinetId)));
+        Assert.True(await DbAsync(db => db.InventoryTransactions.AnyAsync(t => t.ItemId == item.ItemId && t.CabinetId == targetId)));
     });
 
     private async Task OpenReceiptAsync(IPage page, string invoice)

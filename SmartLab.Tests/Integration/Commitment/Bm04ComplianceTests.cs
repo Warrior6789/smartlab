@@ -951,4 +951,196 @@ public class Bm04ComplianceTests
         Assert.Equal(HttpStatusCode.Forbidden, attempt.Status);
         Assert.Equal("InProgress", Api.Text(await Api.OkAsync(Api.GetAsync(world.Inventory, $"/api/inventory-audits/{auditId}")), "status"));
     }
+
+    // ================================================================ Closing remaining PDF Unit/API & ImplDiff checks
+
+    /// <summary>BM04 v1.4 TC-F-07-AI: Rejected excess quantity approval leaves request Pending with 0 partial reservation.</summary>
+    [Fact]
+    public async Task BM04_F07_AI_rejected_excess_quantity_leaves_no_partial_reservation()
+    {
+        var world = await _factory.WorldAsync();
+        var comp = await NewConsumableComponentAsync(world, world.RoomId, "IC F07-AI");
+        await Api.OkAsync(ReceiveConsumableAsync(world, world.ConsumableCabinetId, comp, 5));
+        var cls = await world.CreateClassAsync();
+        var (leader, projectId) = await cls.SubmittedProjectAsync((comp, 3));
+        var requestId = await BorrowSteps.BorrowRequestIdAsync(leader.Client, projectId);
+        var detail = await BorrowSteps.DetailAsync(cls.Lecturer, requestId);
+        var lineId = Api.Id(Api.Field(detail, "items")[0], "borrowItemId");
+
+        var attempt = await Api.PostAsync(cls.Lecturer, $"/api/projects/{projectId}/approve", new
+        {
+            adjustments = new[] { new { borrowItemId = lineId, approvedQuantity = 10, note = "Vượt tồn kho" } },
+        });
+
+        Assert.True((int)attempt.Status >= 400, $"Excess quantity approval must fail, got {attempt}");
+        Assert.Equal("Pending", await BorrowSteps.StatusAsync(leader.Client, requestId));
+        var reserved = await TestDb.ReadAsync(_factory, db => db.BorrowItems
+            .Where(i => i.BorrowRequestId == requestId && (i.BorrowRequest.Status == "Approved" || i.BorrowRequest.Status == "Ready"))
+            .SumAsync(i => i.Quantity));
+        Assert.Equal(0, reserved);
+    }
+
+    /// <summary>BM04 v1.4 TC-F-08-UA: Initial Lab Accept without pickupDate is refused (400) and request remains Approved.</summary>
+    [Fact]
+    public async Task BM04_F08_UA_initial_lab_accept_missing_pickup_date_is_refused()
+    {
+        var world = await _factory.WorldAsync();
+        var cls = await world.CreateClassAsync();
+        var (leader, projectId) = await cls.SubmittedProjectAsync((world.ResistorId, 2));
+        var requestId = await BorrowSteps.BorrowRequestIdAsync(leader.Client, projectId);
+        await Api.OkAsync(BorrowSteps.ApproveAsync(cls.Lecturer, projectId));
+
+        var attempt = await Api.PostAsync(world.LabStaff, $"/api/borrow-requests/{requestId}/lab-accept",
+            new { pickupDate = (DateTime?)null });
+
+        Assert.Equal(HttpStatusCode.BadRequest, attempt.Status);
+        Assert.Equal("Approved", await BorrowSteps.StatusAsync(leader.Client, requestId));
+    }
+
+    /// <summary>BM04 v1.4 TC-F-12-AI: Invalid BORROW_REMINDER_HOUR values via PUT /api/system-settings are refused (400) and stored value is unchanged.</summary>
+    [Fact]
+    public async Task BM04_F12_AI_invalid_reminder_hour_via_api_is_refused()
+    {
+        var world = await _factory.WorldAsync();
+        var before = await TestDb.ReadAsync(_factory, db => db.SystemSettings
+            .Where(s => s.SettingKey == "BORROW_REMINDER_HOUR").Select(s => s.SettingValue).FirstOrDefaultAsync());
+
+        foreach (var bad in new[] { "24", "-1", "abc", "" })
+        {
+            var resp = await Api.PutAsync(world.Admin, "/api/system-settings/BORROW_REMINDER_HOUR", new { value = bad });
+            Assert.Equal(HttpStatusCode.BadRequest, resp.Status);
+        }
+
+        var after = await TestDb.ReadAsync(_factory, db => db.SystemSettings
+            .Where(s => s.SettingKey == "BORROW_REMINDER_HOUR").Select(s => s.SettingValue).FirstOrDefaultAsync());
+        Assert.Equal(before, after);
+    }
+
+    /// <summary>BM04 v1.4 TC-F-18-AI: Invalid (negative) or duplicate component counts submitted to audit API are refused (400) with unchanged audit, stock and ledger.</summary>
+    [Fact]
+    public async Task BM04_F18_AI_invalid_or_duplicate_audit_count_submission_is_refused()
+    {
+        var world = await _factory.WorldAsync();
+        var cab = await StockSteps.NewCabinetAsync(world, "CONSUMABLE", 15);
+        var auditId = Api.Id(await Api.OkAsync(Api.PostAsync(world.LabStaff, "/api/inventory-audits", new { cabinetId = cab })), "auditId");
+
+        var negative = await Api.PostAsync(world.LabStaff, $"/api/inventory-audits/{auditId}/submit", new
+        {
+            consumables = new[] { new { componentId = world.ResistorId, countedQuantity = -1 } },
+            missingItemIds = Array.Empty<Guid>(),
+            extras = Array.Empty<object>(),
+        });
+        var duplicate = await Api.PostAsync(world.LabStaff, $"/api/inventory-audits/{auditId}/submit", new
+        {
+            consumables = new[]
+            {
+                new { componentId = world.ResistorId, countedQuantity = 10 },
+                new { componentId = world.ResistorId, countedQuantity = 12 },
+            },
+            missingItemIds = Array.Empty<Guid>(),
+            extras = Array.Empty<object>(),
+        });
+
+        Assert.Equal(HttpStatusCode.BadRequest, negative.Status);
+        Assert.Equal(HttpStatusCode.BadRequest, duplicate.Status);
+        Assert.Equal("InProgress", Api.Text(await Api.OkAsync(Api.GetAsync(world.Inventory, $"/api/inventory-audits/{auditId}")), "status"));
+        Assert.Equal(15, await ConsumableAsync(cab, world.ResistorId));
+        Assert.Equal(0, await TestDb.ReadAsync(_factory, db => db.InventoryTransactions.CountAsync(t => t.AuditId == auditId)));
+    }
+
+    /// <summary>BM04 v1.4 TC-F-22-UB: Boundary where Lab reservation equals on-hand available stock (net remaining = 0) blocks any further reservation.</summary>
+    [Fact]
+    public async Task BM04_F22_UB_reservation_equals_available_boundary()
+    {
+        var world = await _factory.WorldAsync();
+        var comp = await NewConsumableComponentAsync(world, world.RoomId, "Biên F22");
+        await Api.OkAsync(ReceiveConsumableAsync(world, world.ConsumableCabinetId, comp, 10));
+
+        var cls = await world.CreateClassAsync();
+        var (_, proj1) = await cls.SubmittedProjectAsync((comp, 10));
+        await Api.OkAsync(BorrowSteps.ApproveAsync(cls.Lecturer, proj1));
+
+        var reserved = await TestDb.ReadAsync(_factory, db => db.BorrowItems
+            .Where(i => i.ComponentId == comp && i.BorrowRequest.RoomId == world.RoomId && (i.BorrowRequest.Status == "Approved" || i.BorrowRequest.Status == "Ready"))
+            .SumAsync(i => i.Quantity));
+        Assert.Equal(10, reserved);
+        Assert.Equal(10, await ConsumableAsync(world.ConsumableCabinetId, comp));
+
+        // Requesting 1 more unit must fail on approval because available - reserved == 0
+        var (_, proj2) = await cls.SubmittedProjectAsync((comp, 1));
+        var overBoundary = await BorrowSteps.ApproveAsync(cls.Lecturer, proj2);
+        Assert.True((int)overBoundary.Status >= 400, $"Expected refusal when reserved == available, got {overBoundary}");
+    }
+
+    /// <summary>BM04 v1.4 TC-F-04-AP (ImplDiff - Lab Staff actor): Assigned Lab Staff succeeds; Inventory Manager and cross-Lab Staff denied (403) with unchanged stock and ledger.</summary>
+    [Fact]
+    public async Task BM04_F04_AP_lab_staff_allowed_unauthorized_denied_stock_and_ledger_unchanged()
+    {
+        var world = await _factory.WorldAsync();
+        var c1 = await StockSteps.NewCabinetAsync(world, "CONSUMABLE");
+        var c2 = await StockSteps.NewCabinetAsync(world, "CONSUMABLE");
+        var comp = await NewConsumableComponentAsync(world, world.RoomId, "Chuyển F04-AP");
+        await Api.OkAsync(ReceiveConsumableAsync(world, c1, comp, 20));
+
+        // Assigned Lab Staff succeeds
+        await Api.OkAsync(Api.PostAsync(world.LabStaff, "/api/consumable-stocks/move",
+            new { componentId = comp, fromCabinetId = c1, toCabinetId = c2, quantity = 4, reason = "Chuyển hợp lệ" }));
+        Assert.Equal(16, await ConsumableAsync(c1, comp));
+        Assert.Equal(4, await ConsumableAsync(c2, comp));
+        var txBefore = await TestDb.ReadAsync(_factory, db => db.InventoryTransactions.CountAsync(t => t.ComponentId == comp));
+
+        // Inventory Manager denied (403)
+        var byInv = await Api.PostAsync(world.Inventory, "/api/consumable-stocks/move",
+            new { componentId = comp, fromCabinetId = c1, toCabinetId = c2, quantity = 2, reason = "Trái quyền" });
+        Assert.Equal(HttpStatusCode.Forbidden, byInv.Status);
+        Assert.Equal(16, await ConsumableAsync(c1, comp));
+        Assert.Equal(4, await ConsumableAsync(c2, comp));
+        Assert.Equal(txBefore, await TestDb.ReadAsync(_factory, db => db.InventoryTransactions.CountAsync(t => t.ComponentId == comp)));
+
+        // Cross-Lab Staff denied (403)
+        var n = LabWorld.Next();
+        var otherUser = await Api.OkAsync(Api.PostAsync(world.Admin, "/api/users", new
+        {
+            username = $"otherf04{n}", email = $"otherf04{n}@smartlab.test", password = ApiFactory.UserPassword, fullName = $"NV Lab Khác {n}", role = "LabStaff",
+        }));
+        var otherRoom = Api.Id(await Api.OkAsync(Api.PostAsync(world.Admin, "/api/lab-rooms", new { roomName = $"Lab Khác F04 {n}" })), "roomId");
+        await Api.OkAsync(Api.PostAsync(world.Admin, $"/api/lab-rooms/{otherRoom}/staff", new { userId = Api.Id(otherUser, "userId") }));
+        var otherStaff = await Api.LoginAsync(_factory, $"otherf04{n}", ApiFactory.UserPassword);
+
+        var byOtherLab = await Api.PostAsync(otherStaff, "/api/consumable-stocks/move",
+            new { componentId = comp, fromCabinetId = c1, toCabinetId = c2, quantity = 2, reason = "Khác Lab" });
+        Assert.Equal(HttpStatusCode.Forbidden, byOtherLab.Status);
+        Assert.Equal(16, await ConsumableAsync(c1, comp));
+        Assert.Equal(4, await ConsumableAsync(c2, comp));
+        Assert.Equal(txBefore, await TestDb.ReadAsync(_factory, db => db.InventoryTransactions.CountAsync(t => t.ComponentId == comp)));
+    }
+
+    /// <summary>BM04 v1.4 TC-TR-37 (ImplDiff - delete InProgress audit): Unauthorised user denied (403); authorised Lab Staff deletes InProgress audit (404 afterwards) with unchanged stock and ledger.</summary>
+    [Fact]
+    public async Task BM04_TR37_authorized_cancel_deletes_inprogress_audit_stock_and_ledger_unchanged()
+    {
+        var world = await _factory.WorldAsync();
+        var cab = await StockSteps.NewCabinetAsync(world, "CONSUMABLE", 18);
+        var auditId = Api.Id(await Api.OkAsync(Api.PostAsync(world.LabStaff, "/api/inventory-audits", new { cabinetId = cab })), "auditId");
+        var txBefore = await TestDb.ReadAsync(_factory, db => db.InventoryTransactions.CountAsync(t => t.CabinetId == cab));
+
+        var n = LabWorld.Next();
+        var otherUser = await Api.OkAsync(Api.PostAsync(world.Admin, "/api/users", new
+        {
+            username = $"othertr37{n}", email = $"othertr37{n}@smartlab.test", password = ApiFactory.UserPassword, fullName = $"NV Lab Khác {n}", role = "LabStaff",
+        }));
+        var otherRoom = Api.Id(await Api.OkAsync(Api.PostAsync(world.Admin, "/api/lab-rooms", new { roomName = $"Lab Khác TR37 {n}" })), "roomId");
+        await Api.OkAsync(Api.PostAsync(world.Admin, $"/api/lab-rooms/{otherRoom}/staff", new { userId = Api.Id(otherUser, "userId") }));
+        var otherStaff = await Api.LoginAsync(_factory, $"othertr37{n}", ApiFactory.UserPassword);
+
+        var byStranger = await Api.SendAsync(otherStaff, HttpMethod.Delete, $"/api/inventory-audits/{auditId}", null);
+        Assert.Equal(HttpStatusCode.Forbidden, byStranger.Status);
+
+        await Api.OkAsync(Api.SendAsync(world.LabStaff, HttpMethod.Delete, $"/api/inventory-audits/{auditId}", null));
+
+        var afterGet = await Api.GetAsync(world.Inventory, $"/api/inventory-audits/{auditId}");
+        Assert.Equal(HttpStatusCode.NotFound, afterGet.Status);
+        Assert.Equal(18, await ConsumableAsync(cab, world.ResistorId));
+        Assert.Equal(txBefore, await TestDb.ReadAsync(_factory, db => db.InventoryTransactions.CountAsync(t => t.CabinetId == cab)));
+    }
 }

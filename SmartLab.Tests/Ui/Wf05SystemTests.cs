@@ -89,7 +89,9 @@ public class Wf05SystemTests(UiFixture ui) : UiTest(ui)
     {
         var world = await WorldAsync();
         var componentId = await Wf01SystemTests.NewComponentAsync(world, "CONSUMABLE");
-        await Wf01SystemTests.ReceiveAsync(world, componentId, world.ConsumableCabinetId, 25);
+        var secondCabinet = await StockSteps.NewCabinetAsync(world, "CONSUMABLE");
+        await Wf01SystemTests.ReceiveAsync(world, componentId, world.ConsumableCabinetId, 15);
+        await Wf01SystemTests.ReceiveAsync(world, componentId, secondCabinet, 10);
         var name = await DbAsync(db => db.Components.Where(c => c.ComponentId == componentId).Select(c => c.ComponentName).SingleAsync());
 
         await LoginAsync(page, "kho01");
