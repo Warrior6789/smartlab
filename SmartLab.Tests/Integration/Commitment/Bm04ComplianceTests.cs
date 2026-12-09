@@ -895,6 +895,9 @@ public class Bm04ComplianceTests
         var afterRecount = await Api.OkAsync(Api.GetAsync(world.Inventory, $"/api/inventory-audits/{auditId}"));
         Assert.Equal("InProgress", Api.Text(afterRecount, "status"));
         Assert.Equal("Available", await ItemStatusAsync(target.ItemId));
+        Assert.Equal(0, await TestDb.ReadAsync(_factory, db => db.InventoryAuditCounts.CountAsync(c => c.AuditId == auditId)));
+        Assert.Equal(0, await TestDb.ReadAsync(_factory, db => db.InventoryAuditExtras.CountAsync(e => e.AuditId == auditId)));
+        Assert.Equal("Kiểm lại mã thiết bị", await TestDb.ReadAsync(_factory, db => db.InventoryAudits.Where(a => a.AuditId == auditId).Select(a => a.ReviewNote).SingleAsync()));
         Assert.Equal(0, await TestDb.ReadAsync(_factory, db => db.InventoryTransactions.CountAsync(t => t.AuditId == auditId)));
 
         // Re-submit -> TR-41 Cancel while Submitted denied (409), state/stock/ledger unchanged

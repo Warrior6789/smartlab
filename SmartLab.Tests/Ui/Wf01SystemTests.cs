@@ -76,15 +76,17 @@ public class Wf01SystemTests(UiFixture ui) : UiTest(ui)
         await page.GetByRole(AriaRole.Button, new() { Name = "Lưu linh kiện" }).ClickAsync();
 
         await Expect(page).Not.ToHaveURLAsync(new Regex("/components/new$"));
-        var component = await DbAsync(db => db.Components.SingleAsync(c => c.ComponentName == name));
+        var component = await DbAsync(db => db.Components.Include(c => c.Category).SingleAsync(c => c.ComponentName == name));
         Assert.Equal("HIGH_VALUE", component.TrackingType);
+        Assert.Equal("Linh kiện cơ bản", component.Category.CategoryName);
         Assert.False(string.IsNullOrWhiteSpace(component.ComponentCode));
         Assert.True(component.IsActive);
         var world = await WorldAsync();
         Assert.True(await DbAsync(db => db.LabRoomComponents.AnyAsync(l => l.ComponentId == component.ComponentId && l.RoomId == world.RoomId)));
-        // Reopen persisted record in Web UI to verify saved details (BM04 TC-F-02-SM)
+        // Reopen persisted record in Web UI to verify saved details & category (BM04 TC-F-02-SM)
         await page.GotoAsync($"/class-setup/admin/components/{component.ComponentId}/edit");
         await Expect(page.GetByLabel("Tên linh kiện")).ToHaveValueAsync(name);
+        await Expect(page.GetByText("Linh kiện cơ bản").First).ToBeVisibleAsync();
     });
 
     [UiFact]

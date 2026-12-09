@@ -76,6 +76,7 @@ public class Wf02SystemTests(UiFixture ui) : UiTest(ui)
         var lecturerId = await DbAsync(db => db.InstructorProfiles.Where(p => db.Users.Any(u => u.UserId == p.UserId && u.Email == email))
             .Select(p => p.InstructorProfileId).SingleAsync());
         await EventuallyAsync(() => DbAsync(db => db.Classes.Where(c => c.ClassId == classId).Select(c => c.InstructorId).SingleAsync()), (Guid?)lecturerId);
+        Assert.True(await DbAsync(db => db.Classes.Include(c => c.Semester).Where(c => c.ClassId == classId).Select(c => c.Semester.IsActive).SingleAsync()));
     });
 
     [UiFact]

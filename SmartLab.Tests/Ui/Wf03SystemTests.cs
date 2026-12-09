@@ -82,6 +82,9 @@ public class Wf03SystemTests(UiFixture ui) : UiTest(ui)
         var project = await DbAsync(db => db.Projects.SingleAsync(p => p.Title == title));
         Assert.NotNull(project.SubmittedAt);
         var request = await DbAsync(db => db.BorrowRequests.SingleAsync(r => r.ProjectId == project.ProjectId));
+        Assert.Equal("Pending", request.Status);
+        Assert.Equal(world.RoomId, request.RoomId);
+        Assert.True(DateOnly.FromDateTime(request.DueDate.AddHours(7)) <= world.SemesterEnd);
         var item = await DbAsync(db => db.BorrowItems.SingleAsync(i => i.BorrowRequestId == request.BorrowRequestId));
         Assert.Equal(world.ResistorId, item.ComponentId);
         Assert.Equal(3, item.Quantity);
@@ -116,7 +119,10 @@ public class Wf03SystemTests(UiFixture ui) : UiTest(ui)
         await Expect(dialog).ToBeHiddenAsync();
 
         await EventuallyAsync(() => StatusAsync(r.RequestId), "Approved");
+        var world = await WorldAsync();
+        Assert.Equal(world.RoomId, await DbAsync(db => db.BorrowRequests.Where(b => b.BorrowRequestId == r.RequestId).Select(b => b.RoomId).SingleAsync()));
         Assert.Equal(4, await DbAsync(db => db.BorrowItems.Where(i => i.BorrowRequestId == r.RequestId).SumAsync(i => i.Quantity)));
+        Assert.Equal(0, await DbAsync(db => db.InventoryTransactions.CountAsync(t => t.BorrowRequestId == r.RequestId)));
     });
 
     [UiFact]
@@ -134,6 +140,8 @@ public class Wf03SystemTests(UiFixture ui) : UiTest(ui)
 
         await EventuallyAsync(() => StatusAsync(r.RequestId), "Approved");
         Assert.Equal(2, await DbAsync(db => db.BorrowItems.Where(i => i.BorrowRequestId == r.RequestId).SumAsync(i => i.Quantity)));
+        var comment = await DbAsync(db => db.Projects.Where(p => p.ProjectId == r.ProjectId).Select(p => p.ReviewComment).SingleAsync());
+        Assert.Contains("2 điện trở", comment ?? "");
     });
 
     [UiFact]
@@ -151,7 +159,10 @@ public class Wf03SystemTests(UiFixture ui) : UiTest(ui)
         await Expect(dialog).ToBeHiddenAsync();
 
         await EventuallyAsync(() => StatusAsync(r.RequestId), "Ready");
+        var world = await WorldAsync();
+        Assert.Equal(world.RoomId, await DbAsync(db => db.BorrowRequests.Where(b => b.BorrowRequestId == r.RequestId).Select(b => b.RoomId).SingleAsync()));
         Assert.Equal((DateOnly?)pickup, await PickupDayAsync(r.RequestId));
+        Assert.Equal(0, await DbAsync(db => db.InventoryTransactions.CountAsync(t => t.BorrowRequestId == r.RequestId)));
     });
 
     [UiFact]
@@ -159,6 +170,7 @@ public class Wf03SystemTests(UiFixture ui) : UiTest(ui)
     {
         var r = await RequestAsync(Stage.Accepted);
         var pickup = LabWorld.VietnamToday().AddDays(3);
+        var before = await ResistorsInCabinetAsync();
 
         await LoginAsync(page, "labstaff01");
         await OpenLabRequestAsync(page, r.Code, "Giao linh kiện");
@@ -170,6 +182,8 @@ public class Wf03SystemTests(UiFixture ui) : UiTest(ui)
 
         await EventuallyAsync(() => PickupDayAsync(r.RequestId), (DateOnly?)pickup);
         Assert.Equal("Ready", await StatusAsync(r.RequestId));
+        Assert.Equal(before, await ResistorsInCabinetAsync());
+        Assert.Equal(0, await DbAsync(db => db.InventoryTransactions.CountAsync(t => t.BorrowRequestId == r.RequestId)));
     });
 
     [UiFact]
@@ -190,6 +204,9 @@ public class Wf03SystemTests(UiFixture ui) : UiTest(ui)
 
         await EventuallyAsync(() => StatusAsync(r.RequestId), "Borrowing");
         Assert.Equal(before - 5, await ResistorsInCabinetAsync());
+        Assert.Equal(1, await DbAsync(db => db.BorrowHandoverPhotos.CountAsync(p => p.BorrowRequestId == r.RequestId && p.PhotoType == "Issue")));
+        Assert.Equal(-5, await DbAsync(db => db.InventoryTransactions.Where(t => t.BorrowRequestId == r.RequestId).SumAsync(t => t.QuantityChange)));
+        Assert.Equal(1, await DbAsync(db => db.InventoryTransactions.CountAsync(t => t.BorrowRequestId == r.RequestId)));
     });
 
     [UiFact]
@@ -209,6 +226,12 @@ public class Wf03SystemTests(UiFixture ui) : UiTest(ui)
         await Expect(dialog).ToBeHiddenAsync();
 
         await EventuallyAsync(() => StatusAsync(r.RequestId), "Borrowing");
+        var overrideReason = await DbAsync(db => db.BorrowHandoverPhotos
+            .Where(p => p.BorrowRequestId == r.RequestId && p.PhotoType == "Issue")
+            .Select(p => p.OverrideReason).SingleAsync());
+        Assert.Contains("Thẻ bị mờ", overrideReason ?? "");
+        Assert.Equal(1, await DbAsync(db => db.InventoryTransactions.CountAsync(t => t.BorrowRequestId == r.RequestId)));
+        Assert.Equal(-2, await DbAsync(db => db.InventoryTransactions.Where(t => t.BorrowRequestId == r.RequestId).SumAsync(t => t.QuantityChange)));
     });
 
     [UiFact]
@@ -253,6 +276,8 @@ public class Wf03SystemTests(UiFixture ui) : UiTest(ui)
 
         await EventuallyAsync(() => StatusAsync(r.RequestId), "Returned");
         Assert.Equal(before + 5, await ResistorsInCabinetAsync());
+        Assert.Equal("Completed", await DbAsync(db => db.BorrowReturnSlips.Where(s => s.ReturnSlipId == r.SlipId).Select(s => s.Status).SingleAsync()));
+        Assert.Equal(0, await DbAsync(db => db.InventoryTransactions.Where(t => t.BorrowRequestId == r.RequestId).SumAsync(t => t.QuantityChange)));
     });
 
     [UiFact]

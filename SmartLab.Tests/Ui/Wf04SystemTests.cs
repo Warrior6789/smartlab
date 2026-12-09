@@ -110,6 +110,7 @@ public class Wf04SystemTests(UiFixture ui) : UiTest(ui)
         Assert.Equal(10, await ResistorsAsync(cabinetId));
         var audit = await DbAsync(db => db.InventoryAudits.SingleAsync(a => a.AuditId == auditId));
         Assert.Contains("Chênh lệch lớn", audit.ReviewNote ?? "");
+        Assert.Equal(0, await DbAsync(db => db.InventoryAuditCounts.CountAsync(c => c.AuditId == auditId)));
         Assert.Equal(0, await DbAsync(db => db.InventoryTransactions.CountAsync(t => t.AuditId == auditId)));
     });
 
