@@ -1,0 +1,642 @@
+{
+  "requirement": "TC-NFR-01",
+  "mode": "Smoke",
+  "origin": "Railway test endpoint (hostname omitted)",
+  "build": "Railway deployment commit not exposed; BE local and RUN-12 reference 5d40e3b",
+  "seed": "components=165, users=69, borrowRequests=36, inventoryTransactions=520, stockReceipts=20",
+  "reportPeriod": {
+    "from": "2026-11-10",
+    "to": "2026-12-09"
+  },
+  "requestMix": [
+    "auth_login (once per VU)",
+    "auth_me",
+    "unread_count",
+    "lab_rooms",
+    "semesters",
+    "component_detail",
+    "dashboard",
+    "components",
+    "borrow_requests",
+    "users",
+    "inventory_transactions",
+    "stock_receipts",
+    "borrowing_by_class",
+    "stock_summary"
+  ],
+  "general": {
+    "values": {
+      "count": 7,
+      "avg": 134.36617142857145,
+      "med": 60.0691,
+      "p(90)": 297.1872800000002,
+      "p(95)": 458.0399899999996,
+      "p(99)": 586.7221579999998,
+      "max": 618.8927
+    },
+    "type": "trend",
+    "contains": "time"
+  },
+  "lists": {
+    "type": "trend",
+    "contains": "time",
+    "values": {
+      "avg": 51.38074285714286,
+      "med": 49.5257,
+      "p(90)": 64.58498,
+      "p(95)": 69.01154,
+      "p(99)": 72.55278799999999,
+      "max": 73.4381,
+      "count": 7
+    }
+  },
+  "endpoints": {
+    "auth_login": {
+      "p(99)": 618.8927,
+      "max": 618.8927,
+      "count": 1,
+      "avg": 618.8927,
+      "med": 618.8927,
+      "p(90)": 618.8927,
+      "p(95)": 618.8927
+    },
+    "auth_me": {
+      "count": 1,
+      "avg": 60.0691,
+      "med": 60.0691,
+      "p(90)": 60.0691,
+      "p(95)": 60.0691,
+      "p(99)": 60.0691,
+      "max": 60.0691
+    },
+    "unread_count": {
+      "p(90)": 38.1652,
+      "p(95)": 38.1652,
+      "p(99)": 38.1652,
+      "max": 38.1652,
+      "count": 1,
+      "avg": 38.1652,
+      "med": 38.1652
+    },
+    "lab_rooms": {
+      "count": 1,
+      "avg": 41.8936,
+      "med": 41.8936,
+      "p(90)": 41.8936,
+      "p(95)": 41.8936,
+      "p(99)": 41.8936,
+      "max": 41.8936
+    },
+    "semesters": {
+      "p(95)": 28.468,
+      "p(99)": 28.468,
+      "max": 28.468,
+      "count": 1,
+      "avg": 28.468,
+      "med": 28.468,
+      "p(90)": 28.468
+    },
+    "component_detail": {
+      "p(99)": 70.3576,
+      "max": 70.3576,
+      "count": 1,
+      "avg": 70.3576,
+      "med": 70.3576,
+      "p(90)": 70.3576,
+      "p(95)": 70.3576
+    },
+    "dashboard": {
+      "count": 1,
+      "avg": 82.717,
+      "med": 82.717,
+      "p(90)": 82.717,
+      "p(95)": 82.717,
+      "p(99)": 82.717,
+      "max": 82.717
+    },
+    "components": {
+      "count": 1,
+      "avg": 73.4381,
+      "med": 73.4381,
+      "p(90)": 73.4381,
+      "p(95)": 73.4381,
+      "p(99)": 73.4381,
+      "max": 73.4381
+    },
+    "borrow_requests": {
+      "p(90)": 58.6829,
+      "p(95)": 58.6829,
+      "p(99)": 58.6829,
+      "max": 58.6829,
+      "count": 1,
+      "avg": 58.6829,
+      "med": 58.6829
+    },
+    "users": {
+      "avg": 44.8679,
+      "med": 44.8679,
+      "p(90)": 44.8679,
+      "p(95)": 44.8679,
+      "p(99)": 44.8679,
+      "max": 44.8679,
+      "count": 1
+    },
+    "inventory_transactions": {
+      "med": 53.1491,
+      "p(90)": 53.1491,
+      "p(95)": 53.1491,
+      "p(99)": 53.1491,
+      "max": 53.1491,
+      "count": 1,
+      "avg": 53.1491
+    },
+    "stock_receipts": {
+      "p(90)": 42.9466,
+      "p(95)": 42.9466,
+      "p(99)": 42.9466,
+      "max": 42.9466,
+      "count": 1,
+      "avg": 42.9466,
+      "med": 42.9466
+    },
+    "borrowing_by_class": {
+      "count": 1,
+      "avg": 37.0549,
+      "med": 37.0549,
+      "p(90)": 37.0549,
+      "p(95)": 37.0549,
+      "p(99)": 37.0549,
+      "max": 37.0549
+    },
+    "stock_summary": {
+      "p(90)": 49.5257,
+      "p(95)": 49.5257,
+      "p(99)": 49.5257,
+      "max": 49.5257,
+      "count": 1,
+      "avg": 49.5257,
+      "med": 49.5257
+    }
+  },
+  "responseFailures": {
+    "type": "rate",
+    "contains": "default",
+    "values": {
+      "rate": 0,
+      "passes": 0,
+      "fails": 14
+    }
+  },
+  "requests": 14,
+  "connectionErrors": 0,
+  "serverErrors": 0,
+  "peakVirtualUsers": 1,
+  "durationMs": 1407.3627,
+  "allMetrics": {
+    "smartlab_unread_count_ms": {
+      "type": "trend",
+      "contains": "time",
+      "values": {
+        "p(95)": 38.1652,
+        "p(99)": 38.1652,
+        "max": 38.1652,
+        "count": 1,
+        "avg": 38.1652,
+        "med": 38.1652,
+        "p(90)": 38.1652
+      }
+    },
+    "smartlab_connection_errors": {
+      "type": "counter",
+      "contains": "default",
+      "values": {
+        "count": 0,
+        "rate": 0
+      }
+    },
+    "vus_max": {
+      "type": "gauge",
+      "contains": "default",
+      "values": {
+        "value": 1,
+        "min": 1,
+        "max": 1
+      }
+    },
+    "http_req_duration{expected_response:true}": {
+      "type": "trend",
+      "contains": "time",
+      "values": {
+        "count": 14,
+        "avg": 92.87345714285713,
+        "med": 51.3374,
+        "p(90)": 79.93333000000001,
+        "p(95)": 270.3784949999998,
+        "p(99)": 549.1898589999996,
+        "max": 618.8927
+      }
+    },
+    "smartlab_borrow_requests_ms": {
+      "type": "trend",
+      "contains": "time",
+      "values": {
+        "med": 58.6829,
+        "p(90)": 58.6829,
+        "p(95)": 58.6829,
+        "p(99)": 58.6829,
+        "max": 58.6829,
+        "count": 1,
+        "avg": 58.6829
+      }
+    },
+    "http_req_tls_handshaking": {
+      "type": "trend",
+      "contains": "time",
+      "values": {
+        "p(95)": 19.68791999999998,
+        "p(99)": 48.93854399999995,
+        "max": 56.2512,
+        "count": 14,
+        "avg": 4.017942857142857,
+        "med": 0,
+        "p(90)": 0
+      }
+    },
+    "http_req_receiving": {
+      "type": "trend",
+      "contains": "time",
+      "values": {
+        "count": 14,
+        "avg": 3.47945,
+        "med": 0.657,
+        "p(90)": 10.635450000000004,
+        "p(95)": 13.018104999999998,
+        "p(99)": 15.097220999999998,
+        "max": 15.617
+      }
+    },
+    "http_req_blocked": {
+      "type": "trend",
+      "contains": "time",
+      "values": {
+        "count": 14,
+        "avg": 6.957257142857143,
+        "med": 0,
+        "p(90)": 0,
+        "p(95)": 34.09055999999997,
+        "p(99)": 84.73939199999992,
+        "max": 97.4016
+      }
+    },
+    "smartlab_components_ms": {
+      "type": "trend",
+      "contains": "time",
+      "values": {
+        "max": 73.4381,
+        "count": 1,
+        "avg": 73.4381,
+        "med": 73.4381,
+        "p(90)": 73.4381,
+        "p(95)": 73.4381,
+        "p(99)": 73.4381
+      }
+    },
+    "data_received": {
+      "type": "counter",
+      "contains": "data",
+      "values": {
+        "count": 85120,
+        "rate": 60481.921255977584
+      }
+    },
+    "iteration_duration": {
+      "type": "trend",
+      "contains": "time",
+      "values": {
+        "p(90)": 1407.3586,
+        "p(95)": 1407.3586,
+        "p(99)": 1407.3586,
+        "max": 1407.3586,
+        "count": 1,
+        "avg": 1407.3586,
+        "med": 1407.3586
+      }
+    },
+    "smartlab_stock_receipts_ms": {
+      "type": "trend",
+      "contains": "time",
+      "values": {
+        "count": 1,
+        "avg": 42.9466,
+        "med": 42.9466,
+        "p(90)": 42.9466,
+        "p(95)": 42.9466,
+        "p(99)": 42.9466,
+        "max": 42.9466
+      }
+    },
+    "checks": {
+      "type": "rate",
+      "contains": "default",
+      "values": {
+        "fails": 0,
+        "rate": 1,
+        "passes": 15
+      },
+      "thresholds": {
+        "rate==1": {
+          "ok": true
+        }
+      }
+    },
+    "smartlab_users_ms": {
+      "type": "trend",
+      "contains": "time",
+      "values": {
+        "p(99)": 44.8679,
+        "max": 44.8679,
+        "count": 1,
+        "avg": 44.8679,
+        "med": 44.8679,
+        "p(90)": 44.8679,
+        "p(95)": 44.8679
+      }
+    },
+    "http_req_duration": {
+      "contains": "time",
+      "values": {
+        "p(95)": 270.3784949999998,
+        "p(99)": 549.1898589999996,
+        "max": 618.8927,
+        "count": 14,
+        "avg": 92.87345714285713,
+        "med": 51.3374,
+        "p(90)": 79.93333000000001
+      },
+      "type": "trend"
+    },
+    "data_sent": {
+      "type": "counter",
+      "contains": "data",
+      "values": {
+        "count": 3862,
+        "rate": 2744.1398013461635
+      }
+    },
+    "http_reqs": {
+      "type": "counter",
+      "contains": "default",
+      "values": {
+        "count": 14,
+        "rate": 9.947684417101575
+      }
+    },
+    "smartlab_list_ms": {
+      "type": "trend",
+      "contains": "time",
+      "values": {
+        "count": 7,
+        "avg": 51.38074285714286,
+        "med": 49.5257,
+        "p(90)": 64.58498,
+        "p(95)": 69.01154,
+        "p(99)": 72.55278799999999,
+        "max": 73.4381
+      }
+    },
+    "smartlab_inventory_transactions_ms": {
+      "type": "trend",
+      "contains": "time",
+      "values": {
+        "p(95)": 53.1491,
+        "p(99)": 53.1491,
+        "max": 53.1491,
+        "count": 1,
+        "avg": 53.1491,
+        "med": 53.1491,
+        "p(90)": 53.1491
+      }
+    },
+    "smartlab_dashboard_ms": {
+      "values": {
+        "avg": 82.717,
+        "med": 82.717,
+        "p(90)": 82.717,
+        "p(95)": 82.717,
+        "p(99)": 82.717,
+        "max": 82.717,
+        "count": 1
+      },
+      "type": "trend",
+      "contains": "time"
+    },
+    "smartlab_semesters_ms": {
+      "type": "trend",
+      "contains": "time",
+      "values": {
+        "med": 28.468,
+        "p(90)": 28.468,
+        "p(95)": 28.468,
+        "p(99)": 28.468,
+        "max": 28.468,
+        "count": 1,
+        "avg": 28.468
+      }
+    },
+    "smartlab_general_ms": {
+      "type": "trend",
+      "contains": "time",
+      "values": {
+        "max": 618.8927,
+        "count": 7,
+        "avg": 134.36617142857145,
+        "med": 60.0691,
+        "p(90)": 297.1872800000002,
+        "p(95)": 458.0399899999996,
+        "p(99)": 586.7221579999998
+      }
+    },
+    "smartlab_5xx": {
+      "type": "counter",
+      "contains": "default",
+      "values": {
+        "count": 0,
+        "rate": 0
+      },
+      "thresholds": {
+        "count==0": {
+          "ok": true
+        }
+      }
+    },
+    "vus": {
+      "type": "gauge",
+      "contains": "default",
+      "values": {
+        "value": 1,
+        "min": 1,
+        "max": 1
+      }
+    },
+    "http_req_connecting": {
+      "type": "trend",
+      "contains": "time",
+      "values": {
+        "med": 0,
+        "p(90)": 0,
+        "p(95)": 10.19532499999999,
+        "p(99)": 25.34266499999998,
+        "max": 29.1295,
+        "count": 14,
+        "avg": 2.0806785714285714
+      }
+    },
+    "smartlab_borrowing_by_class_ms": {
+      "contains": "time",
+      "values": {
+        "count": 1,
+        "avg": 37.0549,
+        "med": 37.0549,
+        "p(90)": 37.0549,
+        "p(95)": 37.0549,
+        "p(99)": 37.0549,
+        "max": 37.0549
+      },
+      "type": "trend"
+    },
+    "http_req_failed": {
+      "type": "rate",
+      "contains": "default",
+      "values": {
+        "rate": 0,
+        "passes": 0,
+        "fails": 14
+      }
+    },
+    "http_req_sending": {
+      "type": "trend",
+      "contains": "time",
+      "values": {
+        "p(90)": 0,
+        "p(95)": 0.28930999999999973,
+        "p(99)": 0.7191419999999994,
+        "max": 0.8266,
+        "count": 14,
+        "avg": 0.05904285714285714,
+        "med": 0
+      }
+    },
+    "smartlab_list_samples": {
+      "type": "counter",
+      "contains": "default",
+      "values": {
+        "count": 7,
+        "rate": 4.973842208550788
+      },
+      "thresholds": {
+        "count>0": {
+          "ok": true
+        }
+      }
+    },
+    "smartlab_lab_rooms_ms": {
+      "type": "trend",
+      "contains": "time",
+      "values": {
+        "avg": 41.8936,
+        "med": 41.8936,
+        "p(90)": 41.8936,
+        "p(95)": 41.8936,
+        "p(99)": 41.8936,
+        "max": 41.8936,
+        "count": 1
+      }
+    },
+    "smartlab_component_detail_ms": {
+      "values": {
+        "avg": 70.3576,
+        "med": 70.3576,
+        "p(90)": 70.3576,
+        "p(95)": 70.3576,
+        "p(99)": 70.3576,
+        "max": 70.3576,
+        "count": 1
+      },
+      "type": "trend",
+      "contains": "time"
+    },
+    "smartlab_general_samples": {
+      "type": "counter",
+      "contains": "default",
+      "values": {
+        "count": 7,
+        "rate": 4.973842208550788
+      },
+      "thresholds": {
+        "count>0": {
+          "ok": true
+        }
+      }
+    },
+    "http_req_waiting": {
+      "type": "trend",
+      "contains": "time",
+      "values": {
+        "p(95)": 270.3784949999998,
+        "p(99)": 549.1898589999996,
+        "max": 618.8927,
+        "count": 14,
+        "avg": 89.33496428571429,
+        "med": 43.936899999999994,
+        "p(90)": 78.72661000000001
+      }
+    },
+    "smartlab_auth_login_ms": {
+      "type": "trend",
+      "contains": "time",
+      "values": {
+        "avg": 618.8927,
+        "med": 618.8927,
+        "p(90)": 618.8927,
+        "p(95)": 618.8927,
+        "p(99)": 618.8927,
+        "max": 618.8927,
+        "count": 1
+      }
+    },
+    "iterations": {
+      "type": "counter",
+      "contains": "default",
+      "values": {
+        "count": 1,
+        "rate": 0.7105488869358269
+      }
+    },
+    "smartlab_stock_summary_ms": {
+      "type": "trend",
+      "contains": "time",
+      "values": {
+        "med": 49.5257,
+        "p(90)": 49.5257,
+        "p(95)": 49.5257,
+        "p(99)": 49.5257,
+        "max": 49.5257,
+        "count": 1,
+        "avg": 49.5257
+      }
+    },
+    "smartlab_auth_me_ms": {
+      "type": "trend",
+      "contains": "time",
+      "values": {
+        "p(95)": 60.0691,
+        "p(99)": 60.0691,
+        "max": 60.0691,
+        "count": 1,
+        "avg": 60.0691,
+        "med": 60.0691,
+        "p(90)": 60.0691
+      }
+    }
+  }
+}
