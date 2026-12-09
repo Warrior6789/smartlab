@@ -34,7 +34,9 @@ public class Wf01SystemTests(UiFixture ui) : UiTest(ui)
         var cabinet = await DbAsync(db => db.StorageCabinets.SingleAsync(c => c.CabinetName == name));
         Assert.Equal(world.RoomId, cabinet.RoomId);
         Assert.Equal("CONSUMABLE", cabinet.TrackingType);
+        Assert.Equal("ACTIVE", cabinet.Status.ToUpperInvariant());
         Assert.Matches(@"^LAB-01-T\d+$", cabinet.CabinetCode);
+        await Expect(row).ToContainTextAsync("Hoạt động");
     });
 
     [UiFact]
@@ -147,8 +149,18 @@ public class Wf01SystemTests(UiFixture ui) : UiTest(ui)
 
         await EventuallyAsync(() => DbAsync(db => db.ComponentItems
             .CountAsync(i => i.ComponentId == componentId && i.CabinetId == world.ReusableCabinetId)), 2);
-        var prices = await DbAsync(db => db.ComponentItems.Where(i => i.ComponentId == componentId).Select(i => i.PurchasePrice).ToListAsync());
-        Assert.All(prices, p => Assert.True(p is null or 0m));
+        var items = await DbAsync(db => db.ComponentItems.Where(i => i.ComponentId == componentId).ToListAsync());
+        Assert.Equal(2, items.Select(i => i.ItemCode).Distinct().Count());
+        Assert.All(items, i => Assert.True(i.PurchasePrice is null or 0m));
+        Assert.All(items, i => Assert.NotNull(i.ReceiptItemId));
+        Assert.Equal(2, await DbAsync(db => db.InventoryTransactions
+            .Where(t => t.ComponentId == componentId && t.CabinetId == world.ReusableCabinetId && t.Type == "Receipt" && t.ReceiptId != null)
+            .SumAsync(t => t.QuantityChange)));
+        // Also receive same reusable component into a second compatible cabinet (BM04 TC-F-03-SE)
+        var secondCabinet = await StockSteps.NewCabinetAsync(world, "REUSABLE");
+        await ReceiveAsync(world, componentId, secondCabinet, 1);
+        Assert.Equal(3, await DbAsync(db => db.ComponentItems.CountAsync(i => i.ComponentId == componentId)));
+        Assert.Equal(2, await DbAsync(db => db.ComponentItems.Where(i => i.ComponentId == componentId).Select(i => i.CabinetId).Distinct().CountAsync()));
     });
 
     [UiFact]

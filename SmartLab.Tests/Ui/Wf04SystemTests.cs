@@ -29,6 +29,21 @@ public class Wf04SystemTests(UiFixture ui) : UiTest(ui)
     });
 
     [UiFact]
+    public Task F17_alternative_second_audit_on_same_cabinet_is_denied() => RunAsync(async page =>
+    {
+        var world = await WorldAsync();
+        var (cabinetId, auditId) = await StartedAuditAsync();
+
+        await LoginAsync(page, "labstaff01");
+        await page.GotoAsync($"/class-setup/admin/cabinets/{cabinetId}");
+        var secondAttempt = await Api.PostAsync(world.LabStaff, "/api/inventory-audits", new { cabinetId });
+        Assert.True((int)secondAttempt.Status is 400 or 409, $"Second audit on same cabinet must be rejected, got {secondAttempt}");
+        Assert.Equal("InProgress", await AuditStatusAsync(auditId));
+        Assert.Equal(1, await DbAsync(db => db.InventoryAudits.CountAsync(a => a.CabinetId == cabinetId)));
+        Assert.Equal(10, await ResistorsAsync(cabinetId));
+    });
+
+    [UiFact]
     public Task F17_alternative_draft_count_is_kept_until_submitted() => RunAsync(async page =>
     {
         var (cabinetId, auditId) = await StartedAuditAsync();
@@ -59,6 +74,8 @@ public class Wf04SystemTests(UiFixture ui) : UiTest(ui)
 
         await EventuallyAsync(() => AuditStatusAsync(auditId), "Submitted");
         Assert.Equal(10, await ResistorsAsync(cabinetId));
+        Assert.Equal(9, await DbAsync(db => db.InventoryAuditCounts.Where(c => c.AuditId == auditId).Select(c => c.CountedQuantity).SingleAsync()));
+        Assert.Equal(0, await DbAsync(db => db.InventoryTransactions.CountAsync(t => t.AuditId == auditId)));
     });
 
     [UiFact]
@@ -79,19 +96,34 @@ public class Wf04SystemTests(UiFixture ui) : UiTest(ui)
     [UiFact]
     public Task F18_main_inventory_manager_approves_and_stock_takes_the_count() => RunAsync(async page =>
     {
-        var (cabinetId, auditId) = await SubmittedAuditAsync(8);
+        // BM04 TC-F-19-SM: 100 resistors counted 90, 5 moved out while awaiting approval (95), approve applies delta -10 -> 85 once with AuditId
+        var world = await WorldAsync();
+        var cabinetId = await StockSteps.NewCabinetAsync(world, "CONSUMABLE", 100);
+        var otherCabinetId = await StockSteps.NewCabinetAsync(world, "CONSUMABLE");
+        var audit = await Api.OkAsync(Api.PostAsync(world.LabStaff, "/api/inventory-audits", new { cabinetId }));
+        var auditId = Api.Id(audit, "auditId");
+        await Api.OkAsync(Api.PostAsync(world.LabStaff, $"/api/inventory-audits/{auditId}/submit", new
+        {
+            consumables = new[] { new { componentId = world.ResistorId, countedQuantity = 90 } },
+            missingItemIds = Array.Empty<Guid>(),
+            extras = Array.Empty<object>(),
+        }));
+        await Api.OkAsync(Api.PostAsync(world.LabStaff, "/api/consumable-stocks/move",
+            new { componentId = world.ResistorId, fromCabinetId = cabinetId, toCabinetId = otherCabinetId, quantity = 5, reason = "Xuất 5 lúc chờ duyệt" }));
+        Assert.Equal(95, await ResistorsAsync(cabinetId));
 
         await LoginAsync(page, "kho01");
         await page.GotoAsync($"/class-setup/admin/inventory-audits/{auditId}");
         await page.GetByRole(AriaRole.Button, new() { Name = "Duyệt kết quả" }).ClickAsync();
         var dialog = page.GetByRole(AriaRole.Dialog);
-        await dialog.GetByLabel("Ghi chú (không bắt buộc)").FillAsync("Đã đếm lại, thiếu 2 điện trở");
+        await dialog.GetByLabel("Ghi chú (không bắt buộc)").FillAsync("Đã đếm lại, lệch -10 so với tồn 95");
         await dialog.GetByRole(AriaRole.Button).Last.ClickAsync();
 
         await EventuallyAsync(() => AuditStatusAsync(auditId), "Completed");
-        Assert.Equal(8, await ResistorsAsync(cabinetId));
+        Assert.Equal(85, await ResistorsAsync(cabinetId));
+        Assert.Equal(1, await DbAsync(db => db.InventoryTransactions.CountAsync(t => t.AuditId == auditId)));
         var adj = await DbAsync(db => db.InventoryTransactions.Where(t => t.AuditId == auditId).SumAsync(t => t.QuantityChange));
-        Assert.Equal(-2, adj);
+        Assert.Equal(-10, adj);
     });
 
     [UiFact]

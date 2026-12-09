@@ -34,6 +34,13 @@ public class Wf03SystemTests(UiFixture ui) : UiTest(ui)
         var team = await DbAsync(db => db.Teams.SingleAsync(t => t.TeamName == teamName));
         Assert.Equal(cls.ClassId, team.ClassId);
         Assert.Equal(student.StudentProfileId, team.LeaderId);
+        // Invite a classmate & accept to verify leader + accepted member (BM04 TC-F-05-SM)
+        var classmate = await cls.CreateStudentAsync();
+        await Api.OkAsync(Api.PostAsync(student.Client, $"/api/teams/{team.TeamId}/invitations", new { studentProfileId = classmate.StudentProfileId }));
+        await Api.OkAsync(Api.PutAsync(classmate.Client, $"/api/team-invitations/{team.TeamId}/response", new { decision = "Accepted" }));
+        Assert.Equal("ACCEPTED", await DbAsync(db => db.TeamMembers
+            .Where(m => m.TeamId == team.TeamId && m.StudentId == classmate.StudentProfileId)
+            .Select(m => m.Status.ToUpper()).SingleAsync()));
     });
 
     [UiFact]
@@ -41,18 +48,39 @@ public class Wf03SystemTests(UiFixture ui) : UiTest(ui)
     {
         var world = await WorldAsync();
         var cls = await world.CreateClassAsync();
-        var leader = await cls.CreateStudentAsync();
+        var otherCls = await world.CreateClassAsync();
+        var leaderA = await cls.CreateStudentAsync();
+        var leaderB = await cls.CreateStudentAsync();
         var friend = await cls.CreateStudentAsync();
-        var teamId = await cls.CreateTeamAsync(leader);
-        await Api.OkAsync(Api.PostAsync(leader.Client, $"/api/teams/{teamId}/invitations", new { studentProfileId = friend.StudentProfileId }));
+        var otherLeader = await otherCls.CreateStudentAsync();
+        await Api.OkAsync(Api.PostAsync(world.Admin, $"/api/classes/{otherCls.ClassId}/students",
+            new { studentCode = friend.StudentCode, fullName = "Bạn khác lớp", email = $"other_{friend.StudentCode.ToLower()}@smartlab.test" }));
+        var teamA = await cls.CreateTeamAsync(leaderA);
+        var teamB = await cls.CreateTeamAsync(leaderB);
+        var otherTeam = await otherCls.CreateTeamAsync(otherLeader);
+        await Api.OkAsync(Api.PostAsync(leaderA.Client, $"/api/teams/{teamA}/invitations", new { studentProfileId = friend.StudentProfileId }));
+        await Api.OkAsync(Api.PostAsync(leaderB.Client, $"/api/teams/{teamB}/invitations", new { studentProfileId = friend.StudentProfileId }));
+        await Api.OkAsync(Api.PostAsync(otherLeader.Client, $"/api/teams/{otherTeam}/invitations", new { studentProfileId = friend.StudentProfileId }));
+        Assert.Equal(2, await DbAsync(db => db.TeamMembers.CountAsync(m =>
+            (m.TeamId == teamA || m.TeamId == teamB) && m.StudentId == friend.StudentProfileId && m.Status.ToUpper() == "PENDING")));
 
         await LoginAsync(page, Username(friend));
         await page.GotoAsync("/class-setup/student/groups");
         await page.GetByRole(AriaRole.Button, new() { Name = "Chấp nhận" }).First.ClickAsync();
         await Web.ConfirmIfAskedAsync(page);
 
-        await EventuallyAsync(() => DbAsync(db => db.TeamMembers.Where(m => m.TeamId == teamId && m.StudentId == friend.StudentProfileId)
-            .Select(m => m.Status.ToUpper()).SingleAsync()), "ACCEPTED");
+        await EventuallyAsync(() => DbAsync(db => db.TeamMembers.CountAsync(m =>
+            (m.TeamId == teamA || m.TeamId == teamB) && m.StudentId == friend.StudentProfileId && m.Status.ToUpper() == "ACCEPTED")), 1);
+        Assert.Equal(1, await DbAsync(db => db.TeamMembers.CountAsync(m =>
+            (m.TeamId == teamA || m.TeamId == teamB) && m.StudentId == friend.StudentProfileId && m.Status.ToUpper() == "REJECTED")));
+        Assert.Equal("PENDING", await DbAsync(db => db.TeamMembers
+            .Where(m => m.TeamId == otherTeam && m.StudentId == friend.StudentProfileId)
+            .Select(m => m.Status.ToUpper()).SingleAsync()));
+        var rejectedTeamId = await DbAsync(db => db.TeamMembers
+            .Where(m => (m.TeamId == teamA || m.TeamId == teamB) && m.StudentId == friend.StudentProfileId && m.Status.ToUpper() == "REJECTED")
+            .Select(m => m.TeamId).SingleAsync());
+        var retry = await Api.PutAsync(friend.Client, $"/api/team-invitations/{rejectedTeamId}/response", new { decision = "Accepted" });
+        Assert.True((int)retry.Status is 400 or 409, $"Accepting auto-rejected competing invitation must be denied, got {retry}");
     });
 
     [UiFact]
@@ -277,7 +305,11 @@ public class Wf03SystemTests(UiFixture ui) : UiTest(ui)
         await EventuallyAsync(() => StatusAsync(r.RequestId), "Returned");
         Assert.Equal(before + 5, await ResistorsInCabinetAsync());
         Assert.Equal("Completed", await DbAsync(db => db.BorrowReturnSlips.Where(s => s.ReturnSlipId == r.SlipId).Select(s => s.Status).SingleAsync()));
+        var slipItem = await DbAsync(db => db.BorrowReturnSlipItems.SingleAsync(i => i.ReturnSlipId == r.SlipId));
+        Assert.Equal(5, slipItem.Quantity);
+        Assert.Equal(5, await DbAsync(db => db.BorrowItems.Where(i => i.BorrowRequestId == r.RequestId).SumAsync(i => i.ReturnedQuantity)));
         Assert.Equal(0, await DbAsync(db => db.InventoryTransactions.Where(t => t.BorrowRequestId == r.RequestId).SumAsync(t => t.QuantityChange)));
+        Assert.True(await DbAsync(db => db.InventoryTransactions.AnyAsync(t => t.BorrowRequestId == r.RequestId && t.QuantityChange == 5)));
     });
 
     [UiFact]

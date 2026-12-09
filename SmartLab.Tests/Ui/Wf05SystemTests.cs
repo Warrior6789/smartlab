@@ -16,6 +16,9 @@ public class Wf05SystemTests(UiFixture ui) : UiTest(ui)
         var world = await WorldAsync();
         var cls = await world.CreateClassAsync();
         await HandedOverAsync(cls, 3);
+        // Unissued Approved request in same class must NOT be counted as handed over (BM04 TC-F-20-SM)
+        var (_, unissuedProjectId) = await cls.SubmittedProjectAsync((world.ResistorId, 2));
+        await Api.OkAsync(BorrowSteps.ApproveAsync(cls.Lecturer, unissuedProjectId));
         var classCode = await ClassCodeAsync(cls.ClassId);
 
         await LoginAsync(page, "kho01");
@@ -56,15 +59,29 @@ public class Wf05SystemTests(UiFixture ui) : UiTest(ui)
     {
         var world = await WorldAsync();
         var cls = await world.CreateClassAsync();
-        await HandedOverAsync(cls, 2);
-        await HandedOverAsync(cls, 1);
+        // Same team with 2 eligible handed-over requests -> 2 requests, 1 distinct team (BM04 TC-F-21-SM)
+        var (leader, req1) = await HandedOverAsync(cls, 2);
+        var projectId = await DbAsync(db => db.BorrowRequests.Where(r => r.BorrowRequestId == req1).Select(r => r.ProjectId!.Value).SingleAsync());
+        await Api.OkAsync(Api.PostAsync(leader.Client, $"/api/projects/{projectId}/supplementary-borrow", new
+        {
+            reason = "Bổ sung linh kiện cho cùng nhóm",
+            components = new[] { new { componentId = world.ResistorId, quantity = 1 } },
+        }));
+        var req2 = await DbAsync(db => db.BorrowRequests
+            .Where(r => r.ProjectId == projectId && r.BorrowRequestId != req1)
+            .Select(r => r.BorrowRequestId).SingleAsync());
+        await Api.OkAsync(BorrowSteps.ApproveAsync(cls.Lecturer, projectId));
+        await Api.OkAsync(BorrowSteps.LabAcceptAsync(world.LabStaff, req2));
+        Ui.Factory.CardChecker.StudentCodeOnCard = leader.StudentCode;
+        var photo2 = await BorrowSteps.UploadPhotoAsync(world.LabStaff, req2, "Issue");
+        await Api.OkAsync(BorrowSteps.IssueAllAsync(world, req2, Api.Id(photo2, "photoId")));
         var classCode = await ClassCodeAsync(cls.ClassId);
 
         await LoginAsync(page, await LecturerUsernameAsync(world, cls.ClassId));
         await OpenBorrowReportAsync(page);
         var row = page.GetByRole(AriaRole.Row).Filter(new() { HasText = classCode });
         await Expect(row.GetByRole(AriaRole.Cell).Nth(1)).ToHaveTextAsync("2");
-        await Expect(row.GetByRole(AriaRole.Cell).Nth(2)).ToHaveTextAsync("2");
+        await Expect(row.GetByRole(AriaRole.Cell).Nth(2)).ToHaveTextAsync("1");
     });
 
     [UiFact]
@@ -112,11 +129,23 @@ public class Wf05SystemTests(UiFixture ui) : UiTest(ui)
         await Api.OkAsync(Api.PostAsync(world.Inventory, $"/api/component-items/{itemId}/retire", new { status = "Retired", reason = "Cháy chip, không sửa được" }));
         var name = await DbAsync(db => db.Components.Where(c => c.ComponentId == componentId).Select(c => c.ComponentName).SingleAsync());
 
+        // Also test consumable split across 2 cabinets with Lab-level reservation making available == 0 (BM04 TC-F-22-SE)
+        var consId = await Wf01SystemTests.NewComponentAsync(world, "CONSUMABLE");
+        var secondCab = await StockSteps.NewCabinetAsync(world, "CONSUMABLE");
+        await Wf01SystemTests.ReceiveAsync(world, consId, world.ConsumableCabinetId, 3);
+        await Wf01SystemTests.ReceiveAsync(world, consId, secondCab, 2);
+        var cls = await world.CreateClassAsync();
+        var (_, projId) = await cls.SubmittedProjectAsync((consId, 5));
+        await Api.OkAsync(BorrowSteps.ApproveAsync(cls.Lecturer, projId));
+        var consName = await DbAsync(db => db.Components.Where(c => c.ComponentId == consId).Select(c => c.ComponentName).SingleAsync());
+
         await LoginAsync(page, "kho01");
         await page.GotoAsync("/reports");
         await Web.SelectAsync(page, "Hiện", "Hết hàng");
         await page.GetByRole(AriaRole.Textbox, new() { Name = "Tìm tên, mã linh kiện..." }).First.FillAsync(name);
         await Expect(page.GetByRole(AriaRole.Row).Filter(new() { HasText = name })).ToContainTextAsync("Hết hàng");
+        await page.GetByRole(AriaRole.Textbox, new() { Name = "Tìm tên, mã linh kiện..." }).First.FillAsync(consName);
+        await Expect(page.GetByRole(AriaRole.Row).Filter(new() { HasText = consName })).ToContainTextAsync("Hết hàng");
     });
 
     private static async Task OpenBorrowReportAsync(IPage page)
