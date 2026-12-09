@@ -145,7 +145,7 @@ public class Wf05SystemTests(UiFixture ui) : UiTest(ui)
         await page.GetByRole(AriaRole.Textbox, new() { Name = "Tìm tên, mã linh kiện..." }).First.FillAsync(name);
         await Expect(page.GetByRole(AriaRole.Row).Filter(new() { HasText = name })).ToContainTextAsync("Hết hàng");
         // Verify 2-cabinet consumable aggregates 3+2=5 once across cabinets and single Lab-level reservation == 5
-        await Web.SelectAsync(page, "Hiện", "Tất cả");
+        await page.GotoAsync("/reports");
         await page.GetByRole(AriaRole.Textbox, new() { Name = "Tìm tên, mã linh kiện..." }).First.FillAsync(consName);
         await Expect(page.GetByRole(AriaRole.Row).Filter(new() { HasText = consName })).ToContainTextAsync("5 cái");
         var reservedInLab = await DbAsync(db => db.BorrowItems
