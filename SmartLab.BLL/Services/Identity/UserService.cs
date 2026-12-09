@@ -131,6 +131,14 @@ public class UserService : IUserService
         await _uow.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
 
+        var body =
+            $"<p>Xin chào <b>{WebUtility.HtmlEncode(user.FullName)}</b>,</p>" +
+            "<p>Quản trị viên đã tạo tài khoản SmartLab cho bạn:</p>" +
+            $"<p>Tên đăng nhập: <b>{WebUtility.HtmlEncode(user.Username)}</b><br/>" +
+            $"Mật khẩu: <b>{WebUtility.HtmlEncode(request.Password)}</b></p>" +
+            "<p>Bạn sẽ được yêu cầu đổi mật khẩu ở lần đăng nhập đầu tiên.</p>";
+        await _email.SendAsync(user.Email, "SmartLab - Tài khoản mới", body, ct);
+
         await _changes.AccountChangedAsync(user.UserId);
         return await GetUserByIdAsync(user.UserId, ct);
     }
