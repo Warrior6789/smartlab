@@ -271,6 +271,9 @@ public class ClassService : IClassService
                                  .Select(i => (Guid?)i.UserId)
                                  .FirstOrDefaultAsync(ct)
                              ?? throw new NotFoundException("Giảng viên", request.InstructorId.Value);
+
+            if (entity.InstructorId.HasValue && request.InstructorId != entity.InstructorId)
+                await ClassLecturerRules.EnsureCanReplaceAsync(_uow, id, ct);
         }
 
         var studying = entity.ClassStudents.Count(cs => cs.Status == ClassStudentStatuses.Studying);
