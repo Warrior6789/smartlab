@@ -488,6 +488,7 @@ public class ClassRosterService : IClassRosterService
         string? previousName = null;
         if (previous != null && previous.User.Email != emailToAssign)
         {
+            await ClassLecturerRules.EnsureCanReplaceAsync(_uow, classEntity.ClassId, ct);
             previousName = previous.User.FullName;
             if (!request.ReplaceExisting)
                 throw new ConflictException(

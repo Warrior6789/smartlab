@@ -71,7 +71,7 @@ public class BorrowReviewTests
     }
 
     [Fact]
-    public async Task New_class_lecturer_takes_over_a_waiting_request()
+    public async Task Class_with_a_team_keeps_its_lecturer()
     {
         var world = await _factory.WorldAsync();
         var cls = await world.CreateClassAsync();
@@ -86,21 +86,29 @@ public class BorrowReviewTests
             .Where(c => c.ClassId == other.ClassId)
             .Select(c => c.InstructorId!.Value)
             .SingleAsync());
-        await Api.OkAsync(Api.PutAsync(world.Admin, $"/api/classes/{cls.ClassId}", new
+        var n = LabWorld.Next();
+
+        var update = await Api.PutAsync(world.Admin, $"/api/classes/{cls.ClassId}", new
         {
             classCode = classInfo.ClassCode,
             courseId = classInfo.CourseId,
             maxStudents = classInfo.MaxStudents,
             instructorId = newInstructorId,
-        }));
+        });
+        var assign = await Api.PostAsync(world.Admin, "/api/classes/assign-instructor", new
+        {
+            classId = cls.ClassId,
+            instructorCode = $"GVK{n}",
+            fullName = $"Giảng viên K{n}",
+            email = $"gvk{n}@example.test",
+            replaceExisting = true,
+        });
 
-        var oldLecturer = await BorrowSteps.ApproveAsync(cls.Lecturer, projectId);
-        var pending = await Api.OkAsync(Api.GetAsync(other.Lecturer, "/api/projects/pending-approval?size=100"));
+        Assert.Equal(HttpStatusCode.BadRequest, update.Status);
+        Assert.Equal(HttpStatusCode.BadRequest, assign.Status);
+        Assert.False(await TestDb.ReadAsync(_factory, db => db.Users.AnyAsync(u => u.Email == $"gvk{n}@example.test")));
 
-        Assert.Equal(HttpStatusCode.Forbidden, oldLecturer.Status);
-        Assert.Contains(projectId.ToString(), pending.ToString());
-
-        await Api.OkAsync(BorrowSteps.ApproveAsync(other.Lecturer, projectId));
+        await Api.OkAsync(BorrowSteps.ApproveAsync(cls.Lecturer, projectId));
         var saved = await ReviewAsync(projectId);
         Assert.Equal("Approved", saved.Status);
         Assert.Equal(saved.LecturerUserId, saved.ReviewedBy);
