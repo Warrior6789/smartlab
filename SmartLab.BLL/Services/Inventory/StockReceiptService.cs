@@ -142,8 +142,7 @@ public class StockReceiptService : IStockReceiptService
                                UnitPrice = i.UnitPrice,
                                SubTotal = i.SubTotal,
                                Units = i.ComponentItems
-                                   .Where(u => u.SerialNumber != null)
-                                   .OrderBy(u => u.SerialNumber)
+                                   .OrderBy(u => u.ItemCode)
                                    .Select(u => new StockReceiptUnitResponse
                                    {
                                        ItemId = u.ItemId,
