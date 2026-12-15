@@ -4,11 +4,13 @@ using Npgsql;
 using SmartLab.BLL.Common;
 using SmartLab.BLL.Common.Exceptions;
 using SmartLab.BLL.Constants;
+using SmartLab.BLL.DTOs.Common;
 using SmartLab.BLL.DTOs.Inventory;
 using SmartLab.BLL.External.CurrentUser;
 using SmartLab.BLL.External.Storage;
 using SmartLab.BLL.Interfaces.AuditLogs;
 using SmartLab.BLL.Interfaces.Inventory;
+using SmartLab.BLL.Services.Reports;
 using SmartLab.DAL.Entities;
 using SmartLab.DAL.UnitOfWork;
 
@@ -174,6 +176,27 @@ public class StockReceiptService : IStockReceiptService
     {
         var userId = _currentUser.UserId ?? throw new UnauthorizedException();
 
+        InventoryAuditExtra? auditExtra = null;
+        if (request.AuditExtraId.HasValue)
+        {
+            auditExtra = await _uow.Repository<InventoryAuditExtra>().Query()
+                .Include(e => e.Audit)
+                .FirstOrDefaultAsync(e => e.ExtraId == request.AuditExtraId.Value, ct)
+                ?? throw new NotFoundException("Không tìm thấy linh kiện thừa trong phiên kiểm kê");
+
+            if (auditExtra.Audit.Status != InventoryAuditStatuses.Completed)
+                throw new BadRequestException("Chỉ được lập phiếu nhập kho sau khi đã duyệt kết quả kiểm kê");
+
+            if (auditExtra.ReceiptId.HasValue)
+                throw new ConflictException("Linh kiện thừa này đã được lập phiếu nhập kho trước đó");
+
+            if (request.Items.Count != 1 || request.Items[0].Quantity != 1)
+                throw new BadRequestException("Phiếu nhập cho linh kiện thừa chỉ nhập đúng 1 dòng với số lượng 1");
+
+            if (auditExtra.ComponentId.HasValue && request.Items[0].ComponentId != auditExtra.ComponentId.Value)
+                throw new BadRequestException("Linh kiện trên phiếu nhập không khớp với linh kiện thừa của phiên kiểm kê");
+        }
+
         var components = await LoadComponentsAsync(request, ct);
         await EnsureCabinetsUsableAsync(request, components, ct);
         await ValidateUnitsAsync(request, components, ct);
@@ -208,6 +231,8 @@ public class StockReceiptService : IStockReceiptService
             receipt.InventoryTransactions.Add(ReceiptTransaction(line.ComponentId, line.CabinetId, line.Quantity, null, userId, now));
 
         await _uow.Repository<StockReceipt>().AddAsync(receipt, ct);
+        if (auditExtra != null)
+            auditExtra.Receipt = receipt;
         await _auditLogger.AddAsync(AuditActions.CreateStockReceipt, nameof(StockReceipt), receipt.ReceiptId.ToString(),
             newValue: new { receipt.ReceiptCode, receipt.SupplierName, receipt.TotalAmount, LineCount = request.Items.Count }, ct: ct);
         var consumableLines = ConsumableRequestLines(request, components);
@@ -1052,5 +1077,11 @@ public class StockReceiptService : IStockReceiptService
         }
 
         return $"{prefix}{maxNumber + 1:D3}";
+    }
+
+    public async Task<ExportFileResponse> ExportReceiptAsync(Guid receiptId, CancellationToken ct = default)
+    {
+        var receipt = await GetReceiptByIdAsync(receiptId, ct);
+        return ExcelExport.BuildStockReceipt(receipt);
     }
 }

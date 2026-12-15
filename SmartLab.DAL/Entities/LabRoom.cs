@@ -21,9 +21,13 @@ public partial class LabRoom
 
     public virtual ICollection<Course> Courses { get; set; } = new List<Course>();
 
+    public virtual ICollection<InventoryAudit> InventoryAudits { get; set; } = new List<InventoryAudit>();
+
     public virtual ICollection<LabRoomComponent> LabRoomComponents { get; set; } = new List<LabRoomComponent>();
 
     public virtual ICollection<LabRoomStaff> LabRoomStaffs { get; set; } = new List<LabRoomStaff>();
+
+    public virtual ICollection<StockDisposal> StockDisposals { get; set; } = new List<StockDisposal>();
 
     public virtual ICollection<StorageCabinet> StorageCabinets { get; set; } = new List<StorageCabinet>();
 }

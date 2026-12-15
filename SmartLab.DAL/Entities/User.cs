@@ -69,6 +69,10 @@ public partial class User
 
     public virtual ICollection<Project> ProjectReviewedByNavigations { get; set; } = new List<Project>();
 
+    public virtual ICollection<StockDisposal> StockDisposalCreatedByNavigations { get; set; } = new List<StockDisposal>();
+
+    public virtual ICollection<StockDisposal> StockDisposalReviewedByNavigations { get; set; } = new List<StockDisposal>();
+
     public virtual ICollection<StockReceipt> StockReceiptCancelledByNavigations { get; set; } = new List<StockReceipt>();
 
     public virtual ICollection<StockReceipt> StockReceiptCreatedByNavigations { get; set; } = new List<StockReceipt>();

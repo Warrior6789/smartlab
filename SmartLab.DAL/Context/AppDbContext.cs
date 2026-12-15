@@ -76,6 +76,10 @@ public partial class AppDbContext : DbContext
 
     public virtual DbSet<Semester> Semesters { get; set; }
 
+    public virtual DbSet<StockDisposal> StockDisposals { get; set; }
+
+    public virtual DbSet<StockDisposalItem> StockDisposalItems { get; set; }
+
     public virtual DbSet<StockReceipt> StockReceipts { get; set; }
 
     public virtual DbSet<StockReceiptItem> StockReceiptItems { get; set; }
@@ -799,6 +803,8 @@ public partial class AppDbContext : DbContext
 
             entity.ToTable("inventory_audits");
 
+            entity.HasIndex(e => e.RoomId, "ix_inventory_audits_room_id");
+
             entity.Property(e => e.AuditId)
                 .HasDefaultValueSql("gen_random_uuid()")
                 .HasColumnName("audit_id");
@@ -820,11 +826,15 @@ public partial class AppDbContext : DbContext
                 .HasColumnName("review_note");
             entity.Property(e => e.ReviewedAt).HasColumnName("reviewed_at");
             entity.Property(e => e.ReviewedBy).HasColumnName("reviewed_by");
+            entity.Property(e => e.RoomId).HasColumnName("room_id");
             entity.Property(e => e.Status)
                 .HasMaxLength(20)
                 .HasDefaultValueSql("'InProgress'::character varying")
                 .HasColumnName("status");
             entity.Property(e => e.SubmittedAt).HasColumnName("submitted_at");
+            entity.Property(e => e.TrackingType)
+                .HasMaxLength(30)
+                .HasColumnName("tracking_type");
 
             entity.HasOne(d => d.Auditor).WithMany(p => p.InventoryAuditAuditors)
                 .HasForeignKey(d => d.AuditorId)
@@ -833,12 +843,15 @@ public partial class AppDbContext : DbContext
 
             entity.HasOne(d => d.Cabinet).WithMany(p => p.InventoryAudits)
                 .HasForeignKey(d => d.CabinetId)
-                .OnDelete(DeleteBehavior.ClientSetNull)
                 .HasConstraintName("inventory_audits_cabinet_id_fkey");
 
             entity.HasOne(d => d.ReviewedByNavigation).WithMany(p => p.InventoryAuditReviewedByNavigations)
                 .HasForeignKey(d => d.ReviewedBy)
                 .HasConstraintName("inventory_audits_reviewed_by_fkey");
+
+            entity.HasOne(d => d.Room).WithMany(p => p.InventoryAudits)
+                .HasForeignKey(d => d.RoomId)
+                .HasConstraintName("inventory_audits_room_id_fkey");
 
             entity.HasMany(d => d.Items).WithMany(p => p.Audits)
                 .UsingEntity<Dictionary<string, object>>(
@@ -888,6 +901,8 @@ public partial class AppDbContext : DbContext
 
             entity.HasIndex(e => e.AuditId, "ix_inventory_audit_extras_audit");
 
+            entity.HasIndex(e => e.ReceiptId, "ix_inventory_audit_extras_receipt_id").HasFilter("(receipt_id IS NOT NULL)");
+
             entity.Property(e => e.ExtraId)
                 .HasDefaultValueSql("gen_random_uuid()")
                 .HasColumnName("extra_id");
@@ -902,6 +917,7 @@ public partial class AppDbContext : DbContext
             entity.Property(e => e.Note)
                 .HasMaxLength(500)
                 .HasColumnName("note");
+            entity.Property(e => e.ReceiptId).HasColumnName("receipt_id");
 
             entity.HasOne(d => d.Audit).WithMany(p => p.InventoryAuditExtras)
                 .HasForeignKey(d => d.AuditId)
@@ -910,6 +926,11 @@ public partial class AppDbContext : DbContext
             entity.HasOne(d => d.Component).WithMany(p => p.InventoryAuditExtras)
                 .HasForeignKey(d => d.ComponentId)
                 .HasConstraintName("inventory_audit_extras_component_id_fkey");
+
+            entity.HasOne(d => d.Receipt).WithMany(p => p.InventoryAuditExtras)
+                .HasForeignKey(d => d.ReceiptId)
+                .OnDelete(DeleteBehavior.SetNull)
+                .HasConstraintName("inventory_audit_extras_receipt_id_fkey");
         });
 
         modelBuilder.Entity<InventoryTransaction>(entity =>
@@ -1374,6 +1395,94 @@ public partial class AppDbContext : DbContext
                 .HasMaxLength(10)
                 .HasColumnName("term");
             entity.Property(e => e.Year).HasColumnName("year");
+        });
+
+        modelBuilder.Entity<StockDisposal>(entity =>
+        {
+            entity.HasKey(e => e.DisposalId).HasName("stock_disposals_pkey");
+
+            entity.ToTable("stock_disposals");
+
+            entity.HasIndex(e => e.RoomId, "ix_stock_disposals_room_id");
+
+            entity.HasIndex(e => e.Status, "ix_stock_disposals_status");
+
+            entity.HasIndex(e => e.DisposalCode, "stock_disposals_disposal_code_key").IsUnique();
+
+            entity.Property(e => e.DisposalId)
+                .HasDefaultValueSql("gen_random_uuid()")
+                .HasColumnName("disposal_id");
+            entity.Property(e => e.CreatedAt)
+                .HasDefaultValueSql("now()")
+                .HasColumnName("created_at");
+            entity.Property(e => e.CreatedBy).HasColumnName("created_by");
+            entity.Property(e => e.DisposalCode)
+                .HasMaxLength(30)
+                .HasColumnName("disposal_code");
+            entity.Property(e => e.Note).HasColumnName("note");
+            entity.Property(e => e.Reason).HasColumnName("reason");
+            entity.Property(e => e.ReviewNote).HasColumnName("review_note");
+            entity.Property(e => e.ReviewedAt).HasColumnName("reviewed_at");
+            entity.Property(e => e.ReviewedBy).HasColumnName("reviewed_by");
+            entity.Property(e => e.RoomId).HasColumnName("room_id");
+            entity.Property(e => e.Status)
+                .HasMaxLength(20)
+                .HasDefaultValueSql("'Pending'::character varying")
+                .HasColumnName("status");
+            entity.Property(e => e.UpdatedAt).HasColumnName("updated_at");
+
+            entity.HasOne(d => d.CreatedByNavigation).WithMany(p => p.StockDisposalCreatedByNavigations)
+                .HasForeignKey(d => d.CreatedBy)
+                .OnDelete(DeleteBehavior.ClientSetNull)
+                .HasConstraintName("stock_disposals_created_by_fkey");
+
+            entity.HasOne(d => d.ReviewedByNavigation).WithMany(p => p.StockDisposalReviewedByNavigations)
+                .HasForeignKey(d => d.ReviewedBy)
+                .HasConstraintName("stock_disposals_reviewed_by_fkey");
+
+            entity.HasOne(d => d.Room).WithMany(p => p.StockDisposals)
+                .HasForeignKey(d => d.RoomId)
+                .OnDelete(DeleteBehavior.ClientSetNull)
+                .HasConstraintName("stock_disposals_room_id_fkey");
+        });
+
+        modelBuilder.Entity<StockDisposalItem>(entity =>
+        {
+            entity.HasKey(e => e.DisposalItemId).HasName("stock_disposal_items_pkey");
+
+            entity.ToTable("stock_disposal_items");
+
+            entity.HasIndex(e => e.DisposalId, "ix_stock_disposal_items_disposal_id");
+
+            entity.Property(e => e.DisposalItemId)
+                .HasDefaultValueSql("gen_random_uuid()")
+                .HasColumnName("disposal_item_id");
+            entity.Property(e => e.CabinetId).HasColumnName("cabinet_id");
+            entity.Property(e => e.ComponentId).HasColumnName("component_id");
+            entity.Property(e => e.DisposalId).HasColumnName("disposal_id");
+            entity.Property(e => e.ItemId).HasColumnName("item_id");
+            entity.Property(e => e.Note).HasColumnName("note");
+            entity.Property(e => e.Quantity)
+                .HasDefaultValue(1)
+                .HasColumnName("quantity");
+
+            entity.HasOne(d => d.Cabinet).WithMany(p => p.StockDisposalItems)
+                .HasForeignKey(d => d.CabinetId)
+                .OnDelete(DeleteBehavior.ClientSetNull)
+                .HasConstraintName("stock_disposal_items_cabinet_id_fkey");
+
+            entity.HasOne(d => d.Component).WithMany(p => p.StockDisposalItems)
+                .HasForeignKey(d => d.ComponentId)
+                .OnDelete(DeleteBehavior.ClientSetNull)
+                .HasConstraintName("stock_disposal_items_component_id_fkey");
+
+            entity.HasOne(d => d.Disposal).WithMany(p => p.StockDisposalItems)
+                .HasForeignKey(d => d.DisposalId)
+                .HasConstraintName("stock_disposal_items_disposal_id_fkey");
+
+            entity.HasOne(d => d.Item).WithMany(p => p.StockDisposalItems)
+                .HasForeignKey(d => d.ItemId)
+                .HasConstraintName("stock_disposal_items_item_id_fkey");
         });
 
         modelBuilder.Entity<StockReceipt>(entity =>

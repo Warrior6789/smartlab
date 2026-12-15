@@ -364,7 +364,7 @@ public class F17StartAuditRuleTests
 
     [Fact]
     public void Abnormal_start_without_cabinet_is_refused()
-        => ValidationAssert.HasMessage(new StartInventoryAuditRequestValidator().Validate(new StartInventoryAuditRequest()), "Tủ là bắt buộc");
+        => ValidationAssert.HasMessage(new StartInventoryAuditRequestValidator().Validate(new StartInventoryAuditRequest()), "Vui lòng chọn phòng lab hoặc tủ để kiểm kê");
 }
 
 /// <summary>F-18: each counted component appears once with a counted quantity of 0 or more.</summary>
@@ -493,6 +493,17 @@ public class F12OverdueReminderRuleTests
     [InlineData(8)]
     public void Abnormal_other_days_send_no_reminder(int daysOverdue)
         => Assert.False(SmartLab.BLL.Services.Borrowing.BorrowReminderService.IsOverdueReminderDay(daysOverdue));
+
+    [Theory]
+    [InlineData(3, 3, true)]
+    [InlineData(10, 3, true)]
+    [InlineData(2, 3, false)]
+    [InlineData(4, 3, false)]
+    [InlineData(7, 7, true)]
+    [InlineData(14, 7, true)]
+    [InlineData(6, 7, false)]
+    public void Escalation_day_fires_at_threshold_and_every_seven_days(int daysOverdue, int startDay, bool expected)
+        => Assert.Equal(expected, SmartLab.BLL.Services.Borrowing.BorrowReminderService.IsEscalationDay(daysOverdue, startDay));
 }
 
 /// <summary>F-21: the class usage report counts only the requests of the selected lab and class.</summary>

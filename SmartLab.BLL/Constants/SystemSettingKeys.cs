@@ -18,6 +18,12 @@ public static class SystemSettingKeys
     /// <summary>Vietnam hour (0-23) from which the daily due / overdue reminders are sent.</summary>
     public const string BorrowReminderHour = "BORROW_REMINDER_HOUR";
 
+    /// <summary>Days overdue after which assigned lab staff are alerted to contact the borrower (3 when missing).</summary>
+    public const string BorrowOverdueStaffAlertDays = "BORROW_OVERDUE_STAFF_ALERT_DAYS";
+
+    /// <summary>Days overdue after which the class lecturer is alerted to follow up with the borrower (7 when missing).</summary>
+    public const string BorrowOverdueLecturerAlertDays = "BORROW_OVERDUE_LECTURER_ALERT_DAYS";
+
     /// <summary>Highest max_students a class can have (1 to ClassRules.AbsoluteMaxStudents; 35 when missing).</summary>
     public const string ClassMaxStudentsLimit = "CLASS_MAX_STUDENTS_LIMIT";
 

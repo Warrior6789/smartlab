@@ -3,6 +3,7 @@ using Npgsql;
 using SmartLab.BLL.Common;
 using SmartLab.BLL.Common.Exceptions;
 using SmartLab.BLL.Constants;
+using SmartLab.BLL.DTOs.Common;
 using SmartLab.BLL.DTOs.Inventory;
 using SmartLab.BLL.External.CurrentUser;
 using SmartLab.BLL.Interfaces.AuditLogs;
@@ -40,7 +41,7 @@ public class InventoryAuditService : IInventoryAuditService
 
     private bool IsApprover => _currentUser.HasPermission(PermissionCodes.InventoryAuditApprove);
 
-    public Task<PagedResult<InventoryAuditResponse>> GetAuditsAsync(
+    public async Task<PagedResult<InventoryAuditResponse>> GetAuditsAsync(
         InventoryAuditQueryParams query, PageParams paging, CancellationToken ct = default)
     {
         var audits = _uow.Repository<InventoryAudit>().QueryNoTracking();
@@ -48,14 +49,16 @@ public class InventoryAuditService : IInventoryAuditService
         if (!IsApprover)
         {
             var userId = _currentUser.UserId ?? throw new UnauthorizedException();
-            audits = audits.Where(a => a.Cabinet.Room.LabRoomStaffs.Any(s => s.UserId == userId));
+            audits = audits.Where(a =>
+                (a.Room != null && a.Room.LabRoomStaffs.Any(s => s.UserId == userId))
+                || (a.Cabinet != null && a.Cabinet.Room.LabRoomStaffs.Any(s => s.UserId == userId)));
         }
 
         if (query.CabinetId.HasValue)
             audits = audits.Where(a => a.CabinetId == query.CabinetId.Value);
 
         if (query.RoomId.HasValue)
-            audits = audits.Where(a => a.Cabinet.RoomId == query.RoomId.Value);
+            audits = audits.Where(a => (a.RoomId ?? a.Cabinet!.RoomId) == query.RoomId.Value);
 
         var status = InventoryAuditStatuses.Normalize(query.Status);
         if (status != null)
@@ -67,10 +70,11 @@ public class InventoryAuditService : IInventoryAuditService
             {
                 AuditId = a.AuditId,
                 CabinetId = a.CabinetId,
-                CabinetCode = a.Cabinet.CabinetCode,
-                CabinetName = a.Cabinet.CabinetName,
-                RoomId = a.Cabinet.RoomId,
-                RoomCode = a.Cabinet.Room.RoomCode,
+                CabinetCode = a.Cabinet != null ? a.Cabinet.CabinetCode : null,
+                CabinetName = a.Cabinet != null ? a.Cabinet.CabinetName : null,
+                RoomId = a.RoomId ?? a.Cabinet!.RoomId,
+                RoomCode = a.Room != null ? a.Room.RoomCode : a.Cabinet!.Room.RoomCode,
+                TrackingType = a.TrackingType,
                 AuditorId = a.AuditorId,
                 AuditorName = a.Auditor.FullName,
                 AuditDate = a.AuditDate,
@@ -86,7 +90,19 @@ public class InventoryAuditService : IInventoryAuditService
                     : a.InventoryAuditCounts.Count(c => c.CountedQuantity != c.SystemQuantity) + a.Items.Count,
             });
 
-        return PagedResult<InventoryAuditResponse>.CreateAsync(result, paging, ct);
+        var page = await PagedResult<InventoryAuditResponse>.CreateAsync(result, paging, ct);
+        var completedIds = page.Items
+            .Where(a => a.Status == InventoryAuditStatuses.Completed)
+            .Select(a => a.AuditId)
+            .ToList();
+        if (completedIds.Count > 0)
+        {
+            var unresolved = await CountUnresolvedExtrasAsync(completedIds, ct);
+            foreach (var item in page.Items)
+                item.UnresolvedExtrasCount = unresolved.GetValueOrDefault(item.AuditId);
+        }
+
+        return page;
     }
 
     public async Task<InventoryAuditDetailResponse> GetAuditByIdAsync(Guid auditId, CancellationToken ct = default)
@@ -97,10 +113,11 @@ public class InventoryAuditService : IInventoryAuditService
                         {
                             AuditId = a.AuditId,
                             CabinetId = a.CabinetId,
-                            CabinetCode = a.Cabinet.CabinetCode,
-                            CabinetName = a.Cabinet.CabinetName,
-                            RoomId = a.Cabinet.RoomId,
-                            RoomCode = a.Cabinet.Room.RoomCode,
+                            CabinetCode = a.Cabinet != null ? a.Cabinet.CabinetCode : null,
+                            CabinetName = a.Cabinet != null ? a.Cabinet.CabinetName : null,
+                            RoomId = a.RoomId ?? a.Cabinet!.RoomId,
+                            RoomCode = a.Room != null ? a.Room.RoomCode : a.Cabinet!.Room.RoomCode,
+                            TrackingType = a.TrackingType,
                             AuditorId = a.AuditorId,
                             AuditorName = a.Auditor.FullName,
                             AuditDate = a.AuditDate,
@@ -118,36 +135,68 @@ public class InventoryAuditService : IInventoryAuditService
                         .FirstOrDefaultAsync(ct)
                     ?? throw new NotFoundException("Không tìm thấy phiên kiểm kê");
 
-        await EnsureLabStaffOfCabinetAsync(audit.CabinetId, ct);
+        await EnsureLabStaffOfRoomAsync(audit.RoomId, ct);
 
         if (audit.Status == InventoryAuditStatuses.InProgress)
         {
-            audit.Consumables = await _uow.Repository<ConsumableStock>().QueryNoTracking()
-                .Where(st => st.CabinetId == audit.CabinetId && st.Quantity > 0)
-                .OrderBy(st => st.Component.ComponentCode)
-                .Select(st => new AuditConsumableLineResponse
-                {
-                    ComponentId = st.ComponentId,
-                    ComponentCode = st.Component.ShortCode ?? st.Component.ComponentCode,
-                    ComponentName = st.Component.ComponentName,
-                    SystemQuantity = st.Quantity,
-                })
-                .ToListAsync(ct);
+            var includeConsumables = audit.TrackingType == null || audit.TrackingType == ComponentTrackingTypes.Consumable;
+            if (includeConsumables)
+            {
+                var stockQuery = _uow.Repository<ConsumableStock>().QueryNoTracking()
+                    .Where(st => st.Quantity > 0 && st.Cabinet.RoomId == audit.RoomId);
+                if (audit.CabinetId.HasValue)
+                    stockQuery = stockQuery.Where(st => st.CabinetId == audit.CabinetId.Value);
 
-            audit.Items = await _uow.Repository<ComponentItem>().QueryNoTracking()
-                .Where(i => i.CabinetId == audit.CabinetId && i.Status == ComponentItemStatuses.Available)
-                .OrderBy(i => i.Component.ComponentCode).ThenBy(i => i.ItemCode)
-                .Select(i => new AuditItemLineResponse
-                {
-                    ItemId = i.ItemId,
-                    ItemCode = i.ItemCode,
-                    SerialNumber = i.SerialNumber,
-                    ComponentId = i.ComponentId,
-                    ComponentCode = i.Component.ShortCode ?? i.Component.ComponentCode,
-                    ComponentName = i.Component.ComponentName,
-                    Status = i.Status,
-                })
-                .ToListAsync(ct);
+                var stockRows = await stockQuery
+                    .Select(st => new
+                    {
+                        st.ComponentId,
+                        ComponentCode = st.Component.ShortCode ?? st.Component.ComponentCode,
+                        st.Component.ComponentName,
+                        st.Cabinet.CabinetCode,
+                        st.Quantity,
+                    })
+                    .ToListAsync(ct);
+
+                audit.Consumables = stockRows
+                    .GroupBy(st => st.ComponentId)
+                    .OrderBy(g => g.First().ComponentCode)
+                    .Select(g => new AuditConsumableLineResponse
+                    {
+                        ComponentId = g.Key,
+                        ComponentCode = g.First().ComponentCode,
+                        ComponentName = g.First().ComponentName,
+                        CabinetCode = string.Join(", ", g.Select(x => x.CabinetCode).Distinct()),
+                        SystemQuantity = g.Sum(x => x.Quantity),
+                    })
+                    .ToList();
+            }
+
+            var includeTracked = audit.TrackingType == null || audit.TrackingType != ComponentTrackingTypes.Consumable;
+            if (includeTracked)
+            {
+                var itemQuery = _uow.Repository<ComponentItem>().QueryNoTracking()
+                    .Where(i => i.Status == ComponentItemStatuses.Available && i.Cabinet.RoomId == audit.RoomId);
+                if (audit.CabinetId.HasValue)
+                    itemQuery = itemQuery.Where(i => i.CabinetId == audit.CabinetId.Value);
+                if (!string.IsNullOrEmpty(audit.TrackingType))
+                    itemQuery = itemQuery.Where(i => i.Component.TrackingType == audit.TrackingType);
+
+                audit.Items = await itemQuery
+                    .OrderBy(i => i.Component.ComponentCode).ThenBy(i => i.ItemCode)
+                    .Select(i => new AuditItemLineResponse
+                    {
+                        ItemId = i.ItemId,
+                        ItemCode = i.ItemCode,
+                        SerialNumber = i.SerialNumber,
+                        ComponentId = i.ComponentId,
+                        ComponentCode = i.Component.ShortCode ?? i.Component.ComponentCode,
+                        ComponentName = i.Component.ComponentName,
+                        CabinetCode = i.Cabinet.CabinetCode,
+                        Status = i.Status,
+                    })
+                    .ToListAsync(ct);
+            }
 
             var draft = await _uow.Repository<InventoryAudit>().QueryNoTracking()
                 .Where(a => a.AuditId == auditId)
@@ -186,6 +235,53 @@ public class InventoryAuditService : IInventoryAuditService
                     Status = i.Status,
                 })
                 .ToListAsync(ct);
+
+            var includeTracked = audit.TrackingType == null || audit.TrackingType != ComponentTrackingTypes.Consumable;
+            if (includeTracked)
+            {
+                var itemQuery = _uow.Repository<ComponentItem>().QueryNoTracking()
+                    .Where(i => i.Status == ComponentItemStatuses.Available && i.Cabinet.RoomId == audit.RoomId);
+                if (audit.CabinetId.HasValue)
+                    itemQuery = itemQuery.Where(i => i.CabinetId == audit.CabinetId.Value);
+                if (!string.IsNullOrEmpty(audit.TrackingType))
+                    itemQuery = itemQuery.Where(i => i.Component.TrackingType == audit.TrackingType);
+
+                var trackedGroups = await itemQuery
+                    .GroupBy(i => new
+                    {
+                        i.ComponentId,
+                        Code = i.Component.ShortCode ?? i.Component.ComponentCode,
+                        i.Component.ComponentName,
+                    })
+                    .OrderBy(g => g.Key.Code)
+                    .Select(g => new
+                    {
+                        g.Key.ComponentId,
+                        g.Key.Code,
+                        g.Key.ComponentName,
+                        SystemQuantity = g.Count(),
+                    })
+                    .ToListAsync(ct);
+
+                var missingByComponent = audit.MissingItems
+                    .GroupBy(m => m.ComponentId)
+                    .ToDictionary(g => g.Key, g => g.Count());
+
+                foreach (var group in trackedGroups)
+                {
+                    var missing = missingByComponent.GetValueOrDefault(group.ComponentId);
+                    var counted = Math.Max(0, group.SystemQuantity - missing);
+                    audit.SubmittedCounts.Add(new AuditSubmittedCountResponse
+                    {
+                        ComponentId = group.ComponentId,
+                        ComponentCode = group.Code,
+                        ComponentName = group.ComponentName,
+                        SystemQuantity = group.SystemQuantity,
+                        CountedQuantity = counted,
+                        Difference = counted - group.SystemQuantity,
+                    });
+                }
+            }
         }
         else
         {
@@ -201,6 +297,9 @@ public class InventoryAuditService : IInventoryAuditService
         if (audit.Status != InventoryAuditStatuses.InProgress)
             audit.Extras = await LoadExtrasAsync(auditId, audit.CabinetId, audit.RoomId, ct);
 
+        if (audit.Status == InventoryAuditStatuses.Completed)
+            audit.UnresolvedExtrasCount = audit.Extras.Count(IsExtraUnresolved);
+
         return audit;
     }
 
@@ -208,40 +307,71 @@ public class InventoryAuditService : IInventoryAuditService
         StartInventoryAuditRequest request, CancellationToken ct = default)
     {
         var userId = _currentUser.UserId ?? throw new UnauthorizedException();
+        var trackingType = ComponentTrackingTypes.Normalize(request.TrackingType);
 
-        var cabinetStatus = await _uow.Repository<StorageCabinet>().QueryNoTracking()
-                                .Where(c => c.CabinetId == request.CabinetId)
-                                .Select(c => c.Status)
-                                .FirstOrDefaultAsync(ct)
-                            ?? throw new NotFoundException("Không tìm thấy tủ");
-        if (cabinetStatus != CabinetStatuses.Active)
-            throw new BadRequestException("Tủ đã ngừng hoạt động");
+        Guid roomId;
+        Guid? cabinetId = request.CabinetId.HasValue && request.CabinetId.Value != Guid.Empty
+            ? request.CabinetId.Value
+            : null;
 
-        await EnsureCountedByLabStaffAsync(request.CabinetId, ct);
+        if (cabinetId.HasValue)
+        {
+            var cab = await _uow.Repository<StorageCabinet>().QueryNoTracking()
+                          .Where(c => c.CabinetId == cabinetId.Value)
+                          .Select(c => new { c.Status, c.RoomId })
+                          .FirstOrDefaultAsync(ct)
+                      ?? throw new NotFoundException("Không tìm thấy tủ");
+            if (cab.Status != CabinetStatuses.Active)
+                throw new BadRequestException("Tủ đã ngừng hoạt động");
+            roomId = cab.RoomId;
+        }
+        else if (request.RoomId.HasValue && request.RoomId.Value != Guid.Empty)
+        {
+            var roomExists = await _uow.Repository<LabRoom>().QueryNoTracking()
+                .AnyAsync(r => r.RoomId == request.RoomId.Value, ct);
+            if (!roomExists)
+                throw new NotFoundException("Không tìm thấy phòng lab");
+            roomId = request.RoomId.Value;
+        }
+        else
+        {
+            throw new BadRequestException("Vui lòng chọn phòng lab để kiểm kê");
+        }
 
-        var hasConsumables = await _uow.Repository<ConsumableStock>().QueryNoTracking()
-            .AnyAsync(st => st.CabinetId == request.CabinetId && st.Quantity > 0, ct);
-        var hasUnits = await _uow.Repository<ComponentItem>().QueryNoTracking()
-            .AnyAsync(i => i.CabinetId == request.CabinetId && i.Status == ComponentItemStatuses.Available, ct);
+        await EnsureCountedByLabStaffOfRoomAsync(roomId, ct);
+
+        var hasConsumables = (trackingType == null || trackingType == ComponentTrackingTypes.Consumable)
+            && await _uow.Repository<ConsumableStock>().QueryNoTracking()
+                .AnyAsync(st => st.Quantity > 0
+                                && st.Cabinet.RoomId == roomId
+                                && (!cabinetId.HasValue || st.CabinetId == cabinetId.Value), ct);
+
+        var hasUnits = (trackingType == null || trackingType != ComponentTrackingTypes.Consumable)
+            && await _uow.Repository<ComponentItem>().QueryNoTracking()
+                .AnyAsync(i => i.Status == ComponentItemStatuses.Available
+                               && i.Cabinet.RoomId == roomId
+                               && (!cabinetId.HasValue || i.CabinetId == cabinetId.Value)
+                               && (trackingType == null || i.Component.TrackingType == trackingType), ct);
+
         if (!hasConsumables && !hasUnits)
-            throw new BadRequestException("Tủ đang trống, không có gì để kiểm kê");
+            throw new BadRequestException("Phạm vi kiểm kê đang trống, không có linh kiện nào để kiểm");
 
         await using var tx = await _uow.BeginTransactionAsync(ct);
 
-        await _uow.Repository<StorageCabinet>().Query()
-            .Where(c => c.CabinetId == request.CabinetId)
-            .ExecuteUpdateAsync(s => s.SetProperty(c => c.Status, c => c.Status), ct);
-
         var audits = _uow.Repository<InventoryAudit>();
         var open = await audits.QueryNoTracking()
-            .AnyAsync(a => a.CabinetId == request.CabinetId
+            .AnyAsync(a => (a.RoomId ?? a.Cabinet!.RoomId) == roomId
+                           && a.CabinetId == cabinetId
+                           && a.TrackingType == trackingType
                            && (a.Status == InventoryAuditStatuses.InProgress || a.Status == InventoryAuditStatuses.Submitted), ct);
         if (open)
-            throw new ConflictException("Tủ này đang có phiên kiểm kê chưa xong (đang kiểm hoặc chờ duyệt)");
+            throw new ConflictException("Phạm vi này đang có phiên kiểm kê chưa xong (đang kiểm hoặc chờ duyệt)");
 
         var audit = new InventoryAudit
         {
-            CabinetId = request.CabinetId,
+            CabinetId = cabinetId,
+            RoomId = roomId,
+            TrackingType = trackingType,
             AuditorId = userId,
             AuditDate = DateTime.UtcNow,
             Status = InventoryAuditStatuses.InProgress,
@@ -260,10 +390,10 @@ public class InventoryAuditService : IInventoryAuditService
     {
         var audit = await _uow.Repository<InventoryAudit>().QueryNoTracking()
                         .Where(a => a.AuditId == auditId)
-                        .Select(a => new { a.CabinetId, a.Status })
+                        .Select(a => new { RoomId = a.RoomId ?? a.Cabinet!.RoomId, a.Status })
                         .FirstOrDefaultAsync(ct)
                     ?? throw new NotFoundException("Không tìm thấy phiên kiểm kê");
-        await EnsureCountedByLabStaffAsync(audit.CabinetId, ct);
+        await EnsureCountedByLabStaffOfRoomAsync(audit.RoomId, ct);
         if (audit.Status != InventoryAuditStatuses.InProgress)
             throw new ConflictException("Phiên kiểm kê không ở trạng thái đang kiểm");
 
@@ -290,10 +420,10 @@ public class InventoryAuditService : IInventoryAuditService
     {
         var audit = await _uow.Repository<InventoryAudit>().QueryNoTracking()
                         .Where(a => a.AuditId == auditId)
-                        .Select(a => new { a.CabinetId, a.Status, a.Note })
+                        .Select(a => new { a.CabinetId, RoomId = a.RoomId ?? a.Cabinet!.RoomId, a.TrackingType, a.Status, a.Note })
                         .FirstOrDefaultAsync(ct)
                     ?? throw new NotFoundException("Không tìm thấy phiên kiểm kê");
-        await EnsureCountedByLabStaffAsync(audit.CabinetId, ct);
+        await EnsureCountedByLabStaffOfRoomAsync(audit.RoomId, ct);
         if (audit.Status != InventoryAuditStatuses.InProgress)
             throw new ConflictException("Phiên kiểm kê không ở trạng thái đang kiểm");
 
@@ -343,14 +473,17 @@ public class InventoryAuditService : IInventoryAuditService
 
         if (missingIds.Count > 0)
         {
-            var items = await _uow.Repository<ComponentItem>().Query()
+            var itemsQuery = _uow.Repository<ComponentItem>().Query()
                 .Where(i => missingIds.Contains(i.ItemId)
-                            && i.CabinetId == audit.CabinetId
-                            && i.Status == ComponentItemStatuses.Available)
-                .ToListAsync(ct);
+                            && i.Cabinet.RoomId == audit.RoomId
+                            && i.Status == ComponentItemStatuses.Available);
+            if (audit.CabinetId.HasValue)
+                itemsQuery = itemsQuery.Where(i => i.CabinetId == audit.CabinetId.Value);
+
+            var items = await itemsQuery.ToListAsync(ct);
             if (items.Count < missingIds.Count)
                 throw new BadRequestException(
-                    $"Có {missingIds.Count - items.Count} con không nằm trong tủ này hoặc không ở trạng thái {ComponentItemStatuses.Available}");
+                    $"Có {missingIds.Count - items.Count} con không nằm trong phạm vi kiểm kê này hoặc không ở trạng thái {ComponentItemStatuses.Available}");
 
             foreach (var item in items)
                 tracked.Items.Add(item);
@@ -358,15 +491,24 @@ public class InventoryAuditService : IInventoryAuditService
 
         if (countedIds.Count > 0)
         {
-            var systemQuantities = await _uow.Repository<ConsumableStock>().QueryNoTracking()
-                .Where(st => st.CabinetId == audit.CabinetId && countedIds.Contains(st.ComponentId))
-                .ToDictionaryAsync(st => st.ComponentId, st => st.Quantity, ct);
+            var stockQuery = _uow.Repository<ConsumableStock>().QueryNoTracking()
+                .Where(st => st.Cabinet.RoomId == audit.RoomId && countedIds.Contains(st.ComponentId));
+            if (audit.CabinetId.HasValue)
+                stockQuery = stockQuery.Where(st => st.CabinetId == audit.CabinetId.Value);
 
-            var foundMoreIds = request.Consumables
-                .Where(c => c.CountedQuantity > systemQuantities.GetValueOrDefault(c.ComponentId))
-                .Select(c => c.ComponentId)
-                .ToList();
-            await CabinetRules.EnsureAcceptsAsync(_uow, audit.CabinetId, foundMoreIds, ct);
+            var systemQuantities = await stockQuery
+                .GroupBy(st => st.ComponentId)
+                .Select(g => new { ComponentId = g.Key, Quantity = g.Sum(x => x.Quantity) })
+                .ToDictionaryAsync(x => x.ComponentId, x => x.Quantity, ct);
+
+            if (audit.CabinetId.HasValue)
+            {
+                var foundMoreIds = request.Consumables
+                    .Where(c => c.CountedQuantity > systemQuantities.GetValueOrDefault(c.ComponentId))
+                    .Select(c => c.ComponentId)
+                    .ToList();
+                await CabinetRules.EnsureAcceptsAsync(_uow, audit.CabinetId.Value, foundMoreIds, ct);
+            }
 
             foreach (var count in request.Consumables)
             {
@@ -385,7 +527,7 @@ public class InventoryAuditService : IInventoryAuditService
         await _uow.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
 
-        await NotifyManagersSubmittedAsync(auditId, audit.CabinetId, ct);
+        await NotifyManagersSubmittedAsync(auditId, audit.RoomId, audit.CabinetId, audit.TrackingType, ct);
 
         return await GetAuditByIdAsync(auditId, ct);
     }
@@ -397,13 +539,13 @@ public class InventoryAuditService : IInventoryAuditService
 
         var audit = await _uow.Repository<InventoryAudit>().QueryNoTracking()
                         .Where(a => a.AuditId == auditId)
-                        .Select(a => new { a.CabinetId, a.Status, a.AuditorId })
+                        .Select(a => new { a.CabinetId, RoomId = a.RoomId ?? a.Cabinet!.RoomId, a.TrackingType, a.Status, a.AuditorId })
                         .FirstOrDefaultAsync(ct)
                     ?? throw new NotFoundException("Không tìm thấy phiên kiểm kê");
         if (audit.Status != InventoryAuditStatuses.Submitted)
             throw new ConflictException("Chỉ duyệt được phiên kiểm kê đang chờ duyệt");
         if (audit.AuditorId == userId && !_currentUser.IsInRole(RoleNames.Admin))
-            throw new ForbiddenException("Người duyệt phải khác người đã kiểm kê tủ này");
+            throw new ForbiddenException("Người duyệt phải khác người đã kiểm kê");
 
         var now = DateTime.UtcNow;
         await using var tx = await _uow.BeginTransactionAsync(ct);
@@ -418,8 +560,8 @@ public class InventoryAuditService : IInventoryAuditService
         if (approved == 0)
             throw new ConflictException("Phiên kiểm kê vừa được duyệt hoặc trả lại bởi người khác");
 
-        await ApplyConsumableCountsAsync(auditId, audit.CabinetId, userId, now, ct);
-        await MarkMissingItemsLostAsync(auditId, audit.CabinetId, userId, now, ct);
+        await ApplyConsumableCountsAsync(auditId, audit.RoomId, audit.CabinetId, userId, now, ct);
+        await MarkMissingItemsLostAsync(auditId, audit.RoomId, audit.CabinetId, userId, now, ct);
         await _auditLogger.AddAsync(AuditActions.ApproveAudit, nameof(InventoryAudit), auditId.ToString(),
             newValue: new { Note = string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim() }, ct: ct);
 
@@ -434,13 +576,12 @@ public class InventoryAuditService : IInventoryAuditService
 
         await tx.CommitAsync(ct);
 
-        await NotifyAuditorAsync(auditId, audit.AuditorId, audit.CabinetId, "đã được duyệt", ct);
+        await NotifyAuditorAsync(auditId, audit.AuditorId, audit.RoomId, audit.CabinetId, audit.TrackingType, "đã được duyệt", ct);
 
         var detail = await GetAuditByIdAsync(auditId, ct);
 
         var touchedIds = detail.Differences.Select(d => d.ComponentId).Distinct().ToList();
-        var roomId = await RoomStock.GetRoomIdAsync(_uow, audit.CabinetId, ct);
-        detail.ReservationShortages = await RoomStock.GetShortagesAsync(_uow, roomId, touchedIds, ct);
+        detail.ReservationShortages = await RoomStock.GetShortagesAsync(_uow, audit.RoomId, touchedIds, ct);
 
         return detail;
     }
@@ -452,7 +593,7 @@ public class InventoryAuditService : IInventoryAuditService
 
         var audit = await _uow.Repository<InventoryAudit>().QueryNoTracking()
                         .Where(a => a.AuditId == auditId)
-                        .Select(a => new { a.CabinetId, a.Status, a.AuditorId })
+                        .Select(a => new { a.CabinetId, RoomId = a.RoomId ?? a.Cabinet!.RoomId, a.TrackingType, a.Status, a.AuditorId })
                         .FirstOrDefaultAsync(ct)
                     ?? throw new NotFoundException("Không tìm thấy phiên kiểm kê");
         if (audit.Status != InventoryAuditStatuses.Submitted)
@@ -487,7 +628,7 @@ public class InventoryAuditService : IInventoryAuditService
         await _uow.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
 
-        await NotifyAuditorAsync(auditId, audit.AuditorId, audit.CabinetId, "bị yêu cầu đếm lại", ct);
+        await NotifyAuditorAsync(auditId, audit.AuditorId, audit.RoomId, audit.CabinetId, audit.TrackingType, "bị yêu cầu đếm lại", ct);
 
         return await GetAuditByIdAsync(auditId, ct);
     }
@@ -496,10 +637,10 @@ public class InventoryAuditService : IInventoryAuditService
     {
         var audit = await _uow.Repository<InventoryAudit>().QueryNoTracking()
                         .Where(a => a.AuditId == auditId)
-                        .Select(a => new { a.CabinetId, a.Status })
+                        .Select(a => new { RoomId = a.RoomId ?? a.Cabinet!.RoomId, a.Status })
                         .FirstOrDefaultAsync(ct)
                     ?? throw new NotFoundException("Không tìm thấy phiên kiểm kê");
-        await EnsureCountedByLabStaffAsync(audit.CabinetId, ct);
+        await EnsureCountedByLabStaffOfRoomAsync(audit.RoomId, ct);
         if (audit.Status != InventoryAuditStatuses.InProgress)
             throw new ConflictException("Chỉ hủy được phiên đang kiểm (phiên chờ duyệt phải được duyệt hoặc yêu cầu đếm lại)");
 
@@ -527,7 +668,7 @@ public class InventoryAuditService : IInventoryAuditService
             if (known < componentIds.Count)
                 throw new BadRequestException("Có thiết bị thừa chọn linh kiện không tồn tại");
 
-            var roomId = await _uow.Repository<StorageCabinet>().QueryNoTracking()
+            var roomId = audit.RoomId ?? await _uow.Repository<StorageCabinet>().QueryNoTracking()
                 .Where(c => c.CabinetId == audit.CabinetId)
                 .Select(c => c.RoomId)
                 .FirstAsync(ct);
@@ -549,7 +690,7 @@ public class InventoryAuditService : IInventoryAuditService
     }
 
     /// <summary>Looks each extra unit up by its label code, so the inventory manager sees what it is and what to do.</summary>
-    private async Task<List<AuditExtraResponse>> LoadExtrasAsync(Guid auditId, Guid cabinetId, Guid roomId, CancellationToken ct)
+    private async Task<List<AuditExtraResponse>> LoadExtrasAsync(Guid auditId, Guid? cabinetId, Guid roomId, CancellationToken ct)
     {
         var extras = await _uow.Repository<InventoryAuditExtra>().QueryNoTracking()
             .Where(e => e.AuditId == auditId)
@@ -561,6 +702,8 @@ public class InventoryAuditService : IInventoryAuditService
                 e.Note,
                 e.ComponentId,
                 ComponentName = e.Component != null ? e.Component.ComponentName : null,
+                e.ReceiptId,
+                ReceiptCode = e.Receipt != null ? e.Receipt.ReceiptCode : null,
             })
             .ToListAsync(ct);
 
@@ -586,10 +729,14 @@ public class InventoryAuditService : IInventoryAuditService
             })
             .ToListAsync(ct);
         var unitByCode = units.ToDictionary(u => u.ItemCode, StringComparer.OrdinalIgnoreCase);
-        var cabinetType = await _uow.Repository<StorageCabinet>().QueryNoTracking()
-            .Where(c => c.CabinetId == cabinetId)
-            .Select(c => c.TrackingType)
-            .FirstOrDefaultAsync(ct);
+        string? cabinetType = null;
+        if (cabinetId.HasValue)
+        {
+            cabinetType = await _uow.Repository<StorageCabinet>().QueryNoTracking()
+                .Where(c => c.CabinetId == cabinetId.Value)
+                .Select(c => c.TrackingType)
+                .FirstOrDefaultAsync(ct);
+        }
         var componentIds = units.Select(u => u.ComponentId)
             .Concat(extras.Where(e => e.ComponentId.HasValue).Select(e => e.ComponentId!.Value))
             .Distinct()
@@ -610,6 +757,8 @@ public class InventoryAuditService : IInventoryAuditService
                 Note = extra.Note,
                 ComponentId = extra.ComponentId,
                 ComponentName = extra.ComponentName,
+                ReceiptId = extra.ReceiptId,
+                ReceiptCode = extra.ReceiptCode,
                 Resolution = "NoLabel",
             };
             if (extra.ItemCode != null)
@@ -627,7 +776,7 @@ public class InventoryAuditService : IInventoryAuditService
                     response.SameLab = unit.RoomId == roomId;
                     response.BorrowRequestId = unit.Loan?.BorrowRequestId;
                     response.BorrowRequestCode = unit.Loan?.RequestCode;
-                    response.Resolution = ExtraResolution(unit.Status, unit.CabinetId == cabinetId);
+                    response.Resolution = ExtraResolution(unit.Status, cabinetId.HasValue ? unit.CabinetId == cabinetId.Value : unit.RoomId == roomId);
                 }
             }
 
@@ -637,6 +786,49 @@ public class InventoryAuditService : IInventoryAuditService
         }
 
         return result;
+    }
+
+    private static bool IsExtraUnresolved(AuditExtraResponse extra) =>
+        extra.Resolution switch
+        {
+            "NoLabel" or "Unknown" => !extra.ReceiptId.HasValue,
+            "Lost" or "Borrowed" => true,
+            _ => false,
+        };
+
+    private async Task<Dictionary<Guid, int>> CountUnresolvedExtrasAsync(List<Guid> auditIds, CancellationToken ct)
+    {
+        var extras = await _uow.Repository<InventoryAuditExtra>().QueryNoTracking()
+            .Where(e => auditIds.Contains(e.AuditId))
+            .Select(e => new { e.AuditId, e.ItemCode, e.ReceiptId })
+            .ToListAsync(ct);
+
+        if (extras.Count == 0)
+            return new Dictionary<Guid, int>();
+
+        var codes = extras.Where(e => e.ItemCode != null).Select(e => e.ItemCode!).Distinct().ToList();
+        var statusByCode = codes.Count == 0
+            ? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            : (await _uow.Repository<ComponentItem>().QueryNoTracking()
+                    .Where(i => codes.Contains(i.ItemCode))
+                    .Select(i => new { i.ItemCode, i.Status })
+                    .ToListAsync(ct))
+                .ToDictionary(i => i.ItemCode, i => i.Status, StringComparer.OrdinalIgnoreCase);
+
+        var counts = new Dictionary<Guid, int>();
+        foreach (var extra in extras)
+        {
+            var unresolved = extra.ItemCode == null
+                ? !extra.ReceiptId.HasValue
+                : !statusByCode.TryGetValue(extra.ItemCode, out var itemStatus)
+                    ? !extra.ReceiptId.HasValue
+                    : itemStatus == ComponentItemStatuses.Lost || itemStatus == ComponentItemStatuses.Borrowed;
+
+            if (unresolved)
+                counts[extra.AuditId] = counts.GetValueOrDefault(extra.AuditId) + 1;
+        }
+
+        return counts;
     }
 
     private static string ExtraResolution(string status, bool inThisCabinet)
@@ -652,58 +844,63 @@ public class InventoryAuditService : IInventoryAuditService
         return "OtherCabinet";
     }
 
-    private async Task NotifyManagersSubmittedAsync(Guid auditId, Guid cabinetId, CancellationToken ct)
+    private async Task NotifyManagersSubmittedAsync(Guid auditId, Guid roomId, Guid? cabinetId, string? trackingType, CancellationToken ct)
     {
-        var cabinetName = await CabinetNameAsync(cabinetId, ct);
+        var scopeName = await ScopeNameAsync(roomId, cabinetId, trackingType, ct);
         var managerIds = await _uow.Repository<User>().QueryNoTracking()
             .Where(u => u.IsActive && u.UserRoles.Any(r => r.Role.RoleName == RoleNames.InventoryManager))
             .Select(u => u.UserId)
             .ToListAsync(ct);
 
         foreach (var managerId in managerIds)
-            await _notifications.SendAsync(managerId, $"Kiểm kê {cabinetName} đang chờ duyệt",
+            await _notifications.SendAsync(managerId, $"Kiểm kê {scopeName} đang chờ duyệt",
                 NotificationRefTypes.InventoryAudit, auditId);
     }
 
-    private async Task NotifyAuditorAsync(Guid auditId, Guid auditorId, Guid cabinetId, string outcome, CancellationToken ct)
+    private async Task NotifyAuditorAsync(Guid auditId, Guid auditorId, Guid roomId, Guid? cabinetId, string? trackingType, string outcome, CancellationToken ct)
     {
-        var cabinetName = await CabinetNameAsync(cabinetId, ct);
-        await _notifications.SendAsync(auditorId, $"Kiểm kê {cabinetName} {outcome}",
+        var scopeName = await ScopeNameAsync(roomId, cabinetId, trackingType, ct);
+        await _notifications.SendAsync(auditorId, $"Kiểm kê {scopeName} {outcome}",
             NotificationRefTypes.InventoryAudit, auditId);
     }
 
-    private Task<string> CabinetNameAsync(Guid cabinetId, CancellationToken ct) =>
-        _uow.Repository<StorageCabinet>().QueryNoTracking()
-            .Where(c => c.CabinetId == cabinetId)
-            .Select(c => c.CabinetName + " (" + c.Room.RoomCode + ")")
-            .FirstAsync(ct);
+    private async Task<string> ScopeNameAsync(Guid roomId, Guid? cabinetId, string? trackingType, CancellationToken ct)
+    {
+        if (cabinetId.HasValue)
+        {
+            return await _uow.Repository<StorageCabinet>().QueryNoTracking()
+                .Where(c => c.CabinetId == cabinetId.Value)
+                .Select(c => c.CabinetName + " (" + c.Room.RoomCode + ")")
+                .FirstAsync(ct);
+        }
 
-    private async Task EnsureLabStaffOfCabinetAsync(Guid cabinetId, CancellationToken ct)
+        var roomCode = await _uow.Repository<LabRoom>().QueryNoTracking()
+            .Where(r => r.RoomId == roomId)
+            .Select(r => r.RoomCode)
+            .FirstAsync(ct);
+        if (!string.IsNullOrEmpty(trackingType))
+            return $"phòng {roomCode} ({trackingType})";
+        return $"phòng {roomCode}";
+    }
+
+    private async Task EnsureLabStaffOfRoomAsync(Guid roomId, CancellationToken ct)
     {
         if (IsApprover)
             return;
 
-        await EnsureCountedByLabStaffAsync(cabinetId, ct);
+        await EnsureCountedByLabStaffOfRoomAsync(roomId, ct);
     }
 
-    /// <summary>
-    /// Counting (start, save, submit, cancel) is done only by the staff assigned to the cabinet's lab; approvers only
-    /// view and approve, so the person who counts and the person who approves stay apart.
-    /// </summary>
-    private async Task EnsureCountedByLabStaffAsync(Guid cabinetId, CancellationToken ct)
+    private async Task EnsureCountedByLabStaffOfRoomAsync(Guid roomId, CancellationToken ct)
     {
         var userId = _currentUser.UserId ?? throw new UnauthorizedException();
-        var assigned = await _uow.Repository<StorageCabinet>().QueryNoTracking()
-            .AnyAsync(c => c.CabinetId == cabinetId && c.Room.LabRoomStaffs.Any(s => s.UserId == userId), ct);
+        var assigned = await _uow.Repository<LabRoomStaff>().QueryNoTracking()
+            .AnyAsync(s => s.RoomId == roomId && s.UserId == userId, ct);
         if (!assigned)
-            throw new ForbiddenException("Chỉ nhân viên phụ trách lab của tủ này được kiểm kê tủ");
+            throw new ForbiddenException("Chỉ nhân viên phụ trách phòng lab này được kiểm kê");
     }
 
-    /// <summary>
-    /// Adds counted - system (both as at submit) to today's stock, so loans and returns made while the count waited for
-    /// approval stay correct. One Adjust line per component that differs. Must run inside the caller's transaction.
-    /// </summary>
-    private async Task ApplyConsumableCountsAsync(Guid auditId, Guid cabinetId, Guid userId, DateTime now, CancellationToken ct)
+    private async Task ApplyConsumableCountsAsync(Guid auditId, Guid roomId, Guid? cabinetId, Guid userId, DateTime now, CancellationToken ct)
     {
         var counts = await _uow.Repository<InventoryAuditCount>().QueryNoTracking()
             .Where(c => c.AuditId == auditId && c.CountedQuantity != c.SystemQuantity)
@@ -714,9 +911,22 @@ public class InventoryAuditService : IInventoryAuditService
         foreach (var count in counts)
         {
             var change = count.CountedQuantity - count.SystemQuantity;
+            var targetCabinetId = cabinetId;
+            if (!targetCabinetId.HasValue)
+            {
+                targetCabinetId = await stocks.QueryNoTracking()
+                    .Where(st => st.ComponentId == count.ComponentId && st.Cabinet.RoomId == roomId)
+                    .OrderByDescending(st => st.Quantity)
+                    .Select(st => (Guid?)st.CabinetId)
+                    .FirstOrDefaultAsync(ct);
+            }
+
+            if (!targetCabinetId.HasValue)
+                throw new ConflictException($"Không tìm thấy tủ chứa vật tư trong phòng để điều chỉnh kiểm kê. {RecountHint}");
+
             var updated = await stocks.Query()
                 .Where(st => st.ComponentId == count.ComponentId
-                             && st.CabinetId == cabinetId
+                             && st.CabinetId == targetCabinetId.Value
                              && st.Quantity + change >= 0)
                 .ExecuteUpdateAsync(s => s
                     .SetProperty(st => st.Quantity, st => st.Quantity + change)
@@ -725,7 +935,7 @@ public class InventoryAuditService : IInventoryAuditService
             if (updated == 0)
             {
                 var hasRow = await stocks.QueryNoTracking()
-                    .AnyAsync(st => st.ComponentId == count.ComponentId && st.CabinetId == cabinetId, ct);
+                    .AnyAsync(st => st.ComponentId == count.ComponentId && st.CabinetId == targetCabinetId.Value, ct);
                 if (hasRow || change < 0)
                     throw new ConflictException(
                         $"Tồn hiện tại không đủ để trừ phần thiếu của kiểm kê (đã có xuất kho sau khi đếm). {RecountHint}");
@@ -733,7 +943,7 @@ public class InventoryAuditService : IInventoryAuditService
                 await stocks.AddAsync(new ConsumableStock
                 {
                     ComponentId = count.ComponentId,
-                    CabinetId = cabinetId,
+                    CabinetId = targetCabinetId.Value,
                     Quantity = change,
                     UpdatedAt = now,
                 }, ct);
@@ -743,7 +953,7 @@ public class InventoryAuditService : IInventoryAuditService
             {
                 Type = InventoryTransactionTypes.Adjust,
                 ComponentId = count.ComponentId,
-                CabinetId = cabinetId,
+                CabinetId = targetCabinetId.Value,
                 QuantityChange = change,
                 Reason = $"Kiểm kê: hệ thống {count.SystemQuantity}, đếm được {count.CountedQuantity}",
                 AuditId = auditId,
@@ -753,16 +963,12 @@ public class InventoryAuditService : IInventoryAuditService
         }
     }
 
-    /// <summary>
-    /// Units reported missing become Lost (one Retire line each). They must still be Available in the cabinet: one that
-    /// was handed out or moved after the count means it was not really missing, so the count must be redone.
-    /// </summary>
-    private async Task MarkMissingItemsLostAsync(Guid auditId, Guid cabinetId, Guid userId, DateTime now, CancellationToken ct)
+    private async Task MarkMissingItemsLostAsync(Guid auditId, Guid roomId, Guid? cabinetId, Guid userId, DateTime now, CancellationToken ct)
     {
         var missing = await _uow.Repository<InventoryAudit>().QueryNoTracking()
             .Where(a => a.AuditId == auditId)
             .SelectMany(a => a.Items)
-            .Select(i => new { i.ItemId, i.ComponentId })
+            .Select(i => new { i.ItemId, i.ComponentId, i.CabinetId })
             .ToListAsync(ct);
         if (missing.Count == 0)
             return;
@@ -770,7 +976,8 @@ public class InventoryAuditService : IInventoryAuditService
         var missingIds = missing.Select(m => m.ItemId).ToList();
         var lost = await _uow.Repository<ComponentItem>().Query()
             .Where(i => missingIds.Contains(i.ItemId)
-                        && i.CabinetId == cabinetId
+                        && i.Cabinet.RoomId == roomId
+                        && (!cabinetId.HasValue || i.CabinetId == cabinetId.Value)
                         && i.Status == ComponentItemStatuses.Available)
             .ExecuteUpdateAsync(s => s
                 .SetProperty(i => i.Status, ComponentItemStatuses.Lost)
@@ -786,7 +993,7 @@ public class InventoryAuditService : IInventoryAuditService
             {
                 Type = InventoryTransactionTypes.Retire,
                 ComponentId = item.ComponentId,
-                CabinetId = cabinetId,
+                CabinetId = item.CabinetId,
                 ItemId = item.ItemId,
                 QuantityChange = -1,
                 Reason = "Thất lạc: kiểm kê không tìm thấy",
@@ -795,5 +1002,11 @@ public class InventoryAuditService : IInventoryAuditService
                 CreatedAt = now,
             }, ct);
         }
+    }
+
+    public async Task<ExportFileResponse> ExportAuditAsync(Guid auditId, CancellationToken ct = default)
+    {
+        var audit = await GetAuditByIdAsync(auditId, ct);
+        return SmartLab.BLL.Services.Reports.ExcelExport.BuildInventoryAudit(audit);
     }
 }

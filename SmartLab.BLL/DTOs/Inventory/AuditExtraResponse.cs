@@ -30,4 +30,8 @@ public class AuditExtraResponse
     /// <summary>The open borrow request that still holds the unit (Borrowed).</summary>
     public Guid? BorrowRequestId { get; set; }
     public string? BorrowRequestCode { get; set; }
+
+    /// <summary>Stock receipt created to import this extra item (when Unknown/NoLabel has been resolved).</summary>
+    public Guid? ReceiptId { get; set; }
+    public string? ReceiptCode { get; set; }
 }

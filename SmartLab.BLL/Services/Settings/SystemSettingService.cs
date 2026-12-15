@@ -25,6 +25,8 @@ public class SystemSettingService : ISystemSettingService
         [SystemSettingKeys.BorrowCutoffDaysBeforeDue] = "Ngừng nhận đơn mượn mới và mượn thêm trước hạn trả bao nhiêu ngày",
         [SystemSettingKeys.SupplementaryBorrowMaxTimes] = "Số lần gửi đơn mượn thêm tối đa cho mỗi đề tài (0 = không cho mượn thêm)",
         [SystemSettingKeys.BorrowReminderHour] = "Giờ (0-23, giờ Việt Nam) gửi email nhắc hạn trả mỗi ngày",
+        [SystemSettingKeys.BorrowOverdueStaffAlertDays] = "Sau bao nhiêu ngày quá hạn thì cảnh báo nhân viên lab liên hệ sinh viên",
+        [SystemSettingKeys.BorrowOverdueLecturerAlertDays] = "Sau bao nhiêu ngày quá hạn thì báo giảng viên phụ trách lớp",
         [SystemSettingKeys.ClassMaxStudentsLimit] = "Sĩ số tối đa được phép đặt cho một lớp",
         [SystemSettingKeys.ClassDefaultMaxStudents] = "Sĩ số mặc định khi tạo lớp mà không nhập sĩ số",
     };

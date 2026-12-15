@@ -1,4 +1,5 @@
 using SmartLab.BLL.Common;
+using SmartLab.BLL.DTOs.Common;
 using SmartLab.BLL.DTOs.Inventory;
 
 namespace SmartLab.BLL.Interfaces.Inventory;
@@ -36,4 +37,7 @@ public interface IInventoryAuditService
 
     /// <summary>Discards an InProgress audit (nothing was written to stock yet).</summary>
     Task CancelAuditAsync(Guid auditId, CancellationToken ct = default);
+
+    /// <summary>Exports an audit checklist or report to Excel.</summary>
+    Task<ExportFileResponse> ExportAuditAsync(Guid auditId, CancellationToken ct = default);
 }

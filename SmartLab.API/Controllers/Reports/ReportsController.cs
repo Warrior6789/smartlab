@@ -174,4 +174,31 @@ public class ReportsController : ControllerBase
         var result = await _reportService.GetDashboardAsync(ct);
         return Ok(ApiResponse<DashboardResponse>.Ok(result));
     }
+
+    /// <summary>Xuất báo cáo tồn kho ra Excel (.xlsx).</summary>
+    [HttpGet("inventory/stock-summary/export")]
+    [Produces("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")]
+    public async Task<IActionResult> ExportStockSummary([FromQuery] StockSummaryQueryParams query, CancellationToken ct)
+    {
+        var file = await _reportService.ExportStockSummaryAsync(query, ct);
+        return File(file.Content, file.ContentType, file.FileName);
+    }
+
+    /// <summary>Xuất báo cáo hao hụt - mất - thanh lý ra Excel (.xlsx).</summary>
+    [HttpGet("inventory/losses/export")]
+    [Produces("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")]
+    public async Task<IActionResult> ExportLosses([FromQuery] ReportPeriodQueryParams query, CancellationToken ct)
+    {
+        var file = await _reportService.ExportLossesAsync(query, ct);
+        return File(file.Content, file.ContentType, file.FileName);
+    }
+
+    /// <summary>Xuất danh sách đơn mượn quá hạn ra Excel (.xlsx).</summary>
+    [HttpGet("borrowing/overdue/export")]
+    [Produces("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")]
+    public async Task<IActionResult> ExportOverdueBorrows([FromQuery] OverdueBorrowQueryParams query, CancellationToken ct)
+    {
+        var file = await _reportService.ExportOverdueBorrowsAsync(query, ct);
+        return File(file.Content, file.ContentType, file.FileName);
+    }
 }

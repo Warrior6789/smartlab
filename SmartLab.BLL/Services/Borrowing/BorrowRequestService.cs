@@ -749,6 +749,58 @@ public class BorrowRequestService : IBorrowRequestService
         return await GetRequestByIdAsync(borrowRequestId, ct);
     }
 
+    public async Task<BorrowRequestDetailResponse> CloseAsLostAsync(
+        Guid borrowRequestId, CloseBorrowLostRequest request, CancellationToken ct = default)
+    {
+        var now = DateTime.UtcNow;
+        var reason = request.Reason.Trim();
+
+        await using var tx = await _uow.BeginTransactionAsync(ct);
+
+        await LockRequestAsync(borrowRequestId, BorrowedStatuses, "Chỉ chốt mất cho đơn đang mượn hoặc quá hạn", ct);
+        var header = await GetHeaderAsync(borrowRequestId, ct);
+        await EnsurePickupStaffAsync(header.RoomId, ct);
+
+        var issuedLines = await _uow.Repository<BorrowItem>().Query()
+            .Include(i => i.Component)
+            .Where(i => i.BorrowRequestId == borrowRequestId && i.Status == BorrowItemStatuses.Issued)
+            .ToListAsync(ct);
+
+        if (issuedLines.Count == 0)
+            throw new ConflictException("Đơn mượn không còn linh kiện đang mượn để chốt mất");
+
+        foreach (var line in issuedLines)
+        {
+            if (line.Component.TrackingType != ComponentTrackingTypes.Consumable && line.ComponentItemId != null)
+            {
+                await _issueReports.ConfirmReturnIssueAsync(new ConfirmBorrowingReturnIssueCommand
+                {
+                    BorrowItemId = line.BorrowItemId,
+                    IssueType = IssueTypes.Lost,
+                    Description = $"Chốt mất đơn {header.RequestCode}: {reason}",
+                }, ct);
+            }
+
+            line.ReturnedAt = now;
+            line.Status = BorrowItemStatuses.Lost;
+            line.ReturnedQuantity = 0;
+            line.ReturnCondition = ReturnConditions.Lost;
+        }
+
+        await _auditLogger.AddAsync(AuditActions.CloseBorrowLost, nameof(BorrowRequest), borrowRequestId.ToString(),
+            newValue: new { Reason = reason, ClosedLineCount = issuedLines.Count }, ct: ct);
+
+        await SaveStockChangesAsync(ct);
+        await CloseWhenAllBackAsync(borrowRequestId, now, ct);
+
+        await tx.CommitAsync(ct);
+
+        await _notifier.ClosedAsLostAsync(borrowRequestId, reason, ct);
+        await _changes.BorrowRequestChangedAsync(borrowRequestId);
+
+        return await GetRequestByIdAsync(borrowRequestId, ct);
+    }
+
     public async Task<RecordLoanIssueResult> RecordLoanIssueAsync(RecordLoanIssueCommand command, CancellationToken ct = default)
     {
         var now = DateTime.UtcNow;
@@ -1344,6 +1396,9 @@ public class BorrowRequestService : IBorrowRequestService
             var overdueBefore = OverdueBefore();
             requests = requests.Where(r => BorrowedStatuses.Contains(r.Status) && r.DueDate < overdueBefore);
         }
+
+        if (query.SemesterId.HasValue)
+            requests = requests.Where(r => r.Class != null && r.Class.SemesterId == query.SemesterId.Value);
 
         return requests;
     }

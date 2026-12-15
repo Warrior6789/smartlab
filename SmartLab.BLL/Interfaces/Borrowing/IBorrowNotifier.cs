@@ -59,6 +59,15 @@ public interface IBorrowNotifier
     /// <summary>The due date has passed by <paramref name="daysOverdue"/> days and components are still out.</summary>
     Task OverdueAsync(Guid borrowRequestId, int daysOverdue, CancellationToken ct = default);
 
+    /// <summary>Alerts assigned lab staff to contact the borrower of an overdue request.</summary>
+    Task OverdueStaffAlertAsync(Guid borrowRequestId, int daysOverdue, CancellationToken ct = default);
+
+    /// <summary>Escalates an overdue request to the class lecturer when it stays unreturned.</summary>
+    Task OverdueLecturerAlertAsync(Guid borrowRequestId, int daysOverdue, CancellationToken ct = default);
+
+    /// <summary>Notifies the borrower that staff closed the unreturned request as lost.</summary>
+    Task ClosedAsLostAsync(Guid borrowRequestId, string reason, CancellationToken ct = default);
+
     /// <summary>Cancelled by staff; the reason is in RejectReason.</summary>
     Task CancelledByStaffAsync(Guid borrowRequestId, CancellationToken ct = default);
 

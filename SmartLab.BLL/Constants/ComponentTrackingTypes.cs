@@ -9,6 +9,8 @@ public static class ComponentTrackingTypes
 
     public static readonly IReadOnlySet<string> All = new HashSet<string> { Consumable, Reusable, HighValue };
 
+    public static string? Normalize(string? trackingType) => StatusLookup.Find(All.ToList(), trackingType);
+
     /// <summary>Vietnamese name shown to users (Tiêu hao, Tái sử dụng, Giá trị cao); an unknown code comes back as is.</summary>
     public static string Label(string? trackingType)
     {

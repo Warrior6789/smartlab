@@ -139,4 +139,13 @@ public class InventoryAuditsController : ControllerBase
         await _inventoryAuditService.CancelAuditAsync(id, ct);
         return Ok(ApiResponse.Ok("Đã hủy phiên kiểm kê"));
     }
+
+    /// <summary>Xuất biên bản / danh sách kiểm kê ra Excel (.xlsx).</summary>
+    [HttpGet("{id:guid}/export")]
+    [Produces("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")]
+    public async Task<IActionResult> ExportAudit(Guid id, CancellationToken ct)
+    {
+        var file = await _inventoryAuditService.ExportAuditAsync(id, ct);
+        return File(file.Content, file.ContentType, file.FileName);
+    }
 }

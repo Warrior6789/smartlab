@@ -170,6 +170,24 @@ public class BorrowRequestsController : ControllerBase
     }
 
     /// <summary>
+    /// Chốt mất toàn bộ linh kiện đang giữ của đơn đang mượn hoặc quá hạn (khi sinh viên báo mất hoặc không liên lạc được).
+    /// Không yêu cầu ảnh nhận trả.
+    /// </summary>
+    [HttpPost("{id:guid}/close-lost")]
+    [Authorize(Policy = PermissionCodes.BorrowIssue)]
+    [ProducesResponseType(typeof(ApiResponse<BorrowRequestDetailResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> CloseAsLost(
+        Guid id, [FromBody] CloseBorrowLostRequest request, CancellationToken ct)
+    {
+        var result = await _borrowRequestService.CloseAsLostAsync(id, request, ct);
+        return Ok(ApiResponse<BorrowRequestDetailResponse>.Ok(result, "Đã chốt mất đơn mượn"));
+    }
+
+    /// <summary>
     /// Giao món thay thế đã về lab nhận đồ: quét đúng 1 con cùng loại đang ở lab nhận đồ. Cần ảnh giao đồ chụp sau khi món
     /// thay thế về lab; AI không xác nhận được thẻ thì phải ghi lý do. Hạn trả giữ nguyên.
     /// </summary>

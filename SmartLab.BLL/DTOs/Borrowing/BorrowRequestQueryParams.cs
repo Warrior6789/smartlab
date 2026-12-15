@@ -10,4 +10,7 @@ public class BorrowRequestQueryParams
 
     /// <summary>true: only requests being borrowed past their due date.</summary>
     public bool? Overdue { get; set; }
+
+    /// <summary>Filter requests belonging to classes of a specific semester.</summary>
+    public Guid? SemesterId { get; set; }
 }
