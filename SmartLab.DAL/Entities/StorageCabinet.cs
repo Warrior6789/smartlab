@@ -32,5 +32,7 @@ public partial class StorageCabinet
 
     public virtual LabRoom Room { get; set; } = null!;
 
+    public virtual ICollection<StockDisposalItem> StockDisposalItems { get; set; } = new List<StockDisposalItem>();
+
     public virtual ICollection<StockReceiptItem> StockReceiptItems { get; set; } = new List<StockReceiptItem>();
 }

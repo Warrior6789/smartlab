@@ -27,10 +27,14 @@ public static class AuditActions
     public const string LabAcceptBorrow = "LAB_ACCEPT_BORROW";
     public const string IssueBorrow = "ISSUE_BORROW";
     public const string ReturnBorrow = "RETURN_BORROW";
+    public const string CloseBorrowLost = "CLOSE_BORROW_LOST";
     public const string CancelBorrow = "CANCEL_BORROW";
 
     public const string CreateStockReceipt = "CREATE_STOCK_RECEIPT";
     public const string CancelStockReceipt = "CANCEL_STOCK_RECEIPT";
+    public const string CreateStockDisposal = "CREATE_STOCK_DISPOSAL";
+    public const string ApproveStockDisposal = "APPROVE_STOCK_DISPOSAL";
+    public const string RejectStockDisposal = "REJECT_STOCK_DISPOSAL";
     public const string SubmitAudit = "SUBMIT_AUDIT";
     public const string ApproveAudit = "APPROVE_AUDIT";
     public const string RecountAudit = "RECOUNT_AUDIT";

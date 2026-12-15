@@ -41,6 +41,13 @@ public interface IBorrowRequestService
         Guid borrowRequestId, ReturnBorrowRequest request, CancellationToken ct = default);
 
     /// <summary>
+    /// Closes all remaining issued items on an active/overdue request as Lost when the borrower reports them lost
+    /// or cannot be contacted. Does not require a handover photo.
+    /// </summary>
+    Task<BorrowRequestDetailResponse> CloseAsLostAsync(
+        Guid borrowRequestId, CloseBorrowLostRequest request, CancellationToken ct = default);
+
+    /// <summary>
     /// Closes the line of a lent unit that lab staff found broken, burnt or lost, with a Confirmed issue report, and adds
     /// a replacement line when asked for and the lab has a free unit.
     /// </summary>

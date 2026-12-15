@@ -119,6 +119,7 @@ public static class DependencyInjection
         services.AddScoped<IComponentImageService, ComponentImageService>();
         services.AddScoped<ITutorialService, TutorialService>();
         services.AddScoped<IStockReceiptService, StockReceiptService>();
+        services.AddScoped<IStockDisposalService, StockDisposalService>();
         services.AddScoped<IInventoryTransactionService, InventoryTransactionService>();
         services.AddScoped<IInventoryAuditService, InventoryAuditService>();
 

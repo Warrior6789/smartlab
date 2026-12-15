@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using SmartLab.BLL.Common;
 using SmartLab.BLL.Common.Exceptions;
 using SmartLab.BLL.Constants;
+using SmartLab.BLL.DTOs.Common;
 using SmartLab.BLL.DTOs.Reports;
 using SmartLab.BLL.External.CurrentUser;
 using SmartLab.BLL.Interfaces.Reports;
@@ -941,5 +942,26 @@ public class ReportService : IReportService
     /// due_date is the start (00:00 Vietnam time) of the last day to return, so a request is overdue only once that whole
     /// day has passed: due_date is before this moment.
     /// </summary>
+    public async Task<ExportFileResponse> ExportStockSummaryAsync(
+        StockSummaryQueryParams query, CancellationToken ct = default)
+    {
+        var page = await GetStockSummaryAsync(query, new PageParams { Page = 1, Size = 5000 }, ct);
+        return ExcelExport.BuildStockSummary(page.Items);
+    }
+
+    public async Task<ExportFileResponse> ExportLossesAsync(
+        ReportPeriodQueryParams query, CancellationToken ct = default)
+    {
+        var report = await GetLossesAsync(query, ct);
+        return ExcelExport.BuildLosses(report);
+    }
+
+    public async Task<ExportFileResponse> ExportOverdueBorrowsAsync(
+        OverdueBorrowQueryParams query, CancellationToken ct = default)
+    {
+        var page = await GetOverdueBorrowsAsync(query, new PageParams { Page = 1, Size = 5000 }, ct);
+        return ExcelExport.BuildOverdueBorrows(page.Items);
+    }
+
     private static DateTime OverdueBefore(DateTime now) => now.AddDays(-1);
 }

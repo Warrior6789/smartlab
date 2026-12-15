@@ -3,11 +3,12 @@ namespace SmartLab.BLL.DTOs.Inventory;
 public class InventoryAuditResponse
 {
     public Guid AuditId { get; set; }
-    public Guid CabinetId { get; set; }
-    public string CabinetCode { get; set; } = string.Empty;
-    public string CabinetName { get; set; } = string.Empty;
+    public Guid? CabinetId { get; set; }
+    public string? CabinetCode { get; set; }
+    public string? CabinetName { get; set; }
     public Guid RoomId { get; set; }
     public string RoomCode { get; set; } = string.Empty;
+    public string? TrackingType { get; set; }
     public Guid AuditorId { get; set; }
     public string AuditorName { get; set; } = string.Empty;
     public DateTime AuditDate { get; set; }
@@ -27,4 +28,7 @@ public class InventoryAuditResponse
 
     /// <summary>Number of inventory transactions written by this audit (one per adjusted component or lost unit).</summary>
     public int DifferenceCount { get; set; }
+
+    /// <summary>Number of extra items found during the audit that still need resolution after approval.</summary>
+    public int UnresolvedExtrasCount { get; set; }
 }

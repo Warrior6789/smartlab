@@ -17,7 +17,11 @@ public partial class InventoryAuditExtra
 
     public DateTime CreatedAt { get; set; }
 
+    public Guid? ReceiptId { get; set; }
+
     public virtual InventoryAudit Audit { get; set; } = null!;
 
     public virtual Component? Component { get; set; }
+
+    public virtual StockReceipt? Receipt { get; set; }
 }

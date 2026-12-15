@@ -10,8 +10,8 @@ public interface IBorrowReminderService
     Task<int> SendDailyRemindersAsync(CancellationToken ct = default);
 
     /// <summary>
-    /// Overdue is worked out from due_date, so nothing changes in the database when a loan becomes overdue. This tells the
-    /// open screens about the loans that became overdue in the last 24 hours. Returns how many were announced.
+    /// Marks Borrowing loans past due_date as Overdue and tells open screens about them.
+    /// Returns how many were transitioned.
     /// </summary>
     Task<int> AnnounceNewlyOverdueAsync(CancellationToken ct = default);
 }

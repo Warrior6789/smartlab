@@ -690,6 +690,7 @@ public class ProjectService : IProjectService
                         var lines = await LoadSubmitLinesAsync(projectId, token);
                         if (lines.Count > 0)
                         {
+                            await EnsureNoOverdueBorrowAsync(userId, project.TeamId!.Value, now, token);
                             var split = await LabSplit.SplitAsync(_uow, project.ClassId,
                                 lines.Select(l => new LabSplit.Line(l.ComponentId, l.ComponentName, l.Quantity)).ToList(), token);
                             var dueDate = await BorrowDeadline.GetDueDateForNewRequestAsync(_uow, project.ClassId, token);
@@ -775,6 +776,7 @@ public class ProjectService : IProjectService
             throw new ConflictException("Đã nộp bài cuối, không mượn thêm được");
 
         var now = DateTime.UtcNow;
+        await EnsureNoOverdueBorrowAsync(userId, project.TeamId!.Value, now, ct);
         await EnsureComponentsUsableAsync(request.Components, ct);
         var lines = await LoadRequestLinesAsync(request.Components, ct);
 
@@ -1173,6 +1175,22 @@ public class ProjectService : IProjectService
                 components[l.ComponentId].IsActive, l.Quantity))
             .OrderBy(l => components[l.ComponentId].ComponentCode)
             .ToList();
+    }
+
+    private async Task EnsureNoOverdueBorrowAsync(Guid userId, Guid teamId, DateTime now, CancellationToken ct)
+    {
+        var overdueBefore = now.AddDays(-1);
+        var overdueCode = await _uow.Repository<BorrowRequest>().QueryNoTracking()
+            .Where(r => (r.RequesterId == userId || (r.Project != null && r.Project.TeamId == teamId))
+                        && (r.Status == BorrowRequestStatuses.Overdue
+                            || (r.Status == BorrowRequestStatuses.Borrowing && r.DueDate < overdueBefore)))
+            .OrderBy(r => r.DueDate)
+            .Select(r => r.RequestCode)
+            .FirstOrDefaultAsync(ct);
+
+        if (overdueCode != null)
+            throw new ConflictException(
+                $"Bạn hoặc nhóm đang có đơn mượn quá hạn chưa trả ({overdueCode}), vui lòng hoàn tất trả hoặc xử lý đơn quá hạn trước khi mượn mới");
     }
 
     private Task<int> CountSupplementarySubmissionsAsync(Guid projectId, CancellationToken ct)

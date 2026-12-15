@@ -9,5 +9,6 @@ public class AuditItemLineResponse
     public Guid ComponentId { get; set; }
     public string ComponentCode { get; set; } = string.Empty;
     public string ComponentName { get; set; } = string.Empty;
+    public string? CabinetCode { get; set; }
     public string Status { get; set; } = string.Empty;
 }

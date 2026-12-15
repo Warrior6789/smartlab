@@ -1,4 +1,5 @@
 using SmartLab.BLL.Common;
+using SmartLab.BLL.DTOs.Common;
 using SmartLab.BLL.DTOs.Reports;
 
 namespace SmartLab.BLL.Interfaces.Reports;
@@ -37,4 +38,10 @@ public interface IReportService
     Task<IReadOnlyList<TopComponentResponse>> GetTopComponentsAsync(TopComponentQueryParams query, CancellationToken ct = default);
 
     Task<DashboardResponse> GetDashboardAsync(CancellationToken ct = default);
+
+    Task<ExportFileResponse> ExportStockSummaryAsync(StockSummaryQueryParams query, CancellationToken ct = default);
+
+    Task<ExportFileResponse> ExportLossesAsync(ReportPeriodQueryParams query, CancellationToken ct = default);
+
+    Task<ExportFileResponse> ExportOverdueBorrowsAsync(OverdueBorrowQueryParams query, CancellationToken ct = default);
 }

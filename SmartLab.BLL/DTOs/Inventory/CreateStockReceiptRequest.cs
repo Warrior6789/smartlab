@@ -19,4 +19,7 @@ public class CreateStockReceiptRequest
     public DateTime? ReceivedAt { get; set; }
 
     public List<StockReceiptLineRequest> Items { get; set; } = new();
+
+    /// <summary>When set, links this receipt to an unresolved extra item from a completed inventory audit.</summary>
+    public Guid? AuditExtraId { get; set; }
 }

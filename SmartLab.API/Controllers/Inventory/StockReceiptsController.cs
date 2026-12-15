@@ -111,4 +111,13 @@ public class StockReceiptsController : ControllerBase
         var receipt = await _stockReceiptService.CancelReceiptAsync(id, request, ct);
         return Ok(ApiResponse<StockReceiptDetailResponse>.Ok(receipt, "Hủy phiếu nhập kho thành công"));
     }
+
+    /// <summary>Xuất phiếu nhập kho ra Excel (.xlsx) theo mẫu 01-VT.</summary>
+    [HttpGet("{id:guid}/export")]
+    [Produces("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")]
+    public async Task<IActionResult> ExportReceipt(Guid id, CancellationToken ct)
+    {
+        var file = await _stockReceiptService.ExportReceiptAsync(id, ct);
+        return File(file.Content, file.ContentType, file.FileName);
+    }
 }
