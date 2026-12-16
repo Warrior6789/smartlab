@@ -367,13 +367,19 @@ public class StockDisposalService : IStockDisposalService
                         .SetProperty(x => x.UpdatedAt, now), ct);
                 if (updated > 0)
                 {
+                    var fromBorrowIssue = await _uow.Repository<IssueReport>().QueryNoTracking()
+                        .AnyAsync(r => r.ComponentItemId == line.ItemId.Value
+                                       && r.Status == IssueReportStatuses.Confirmed
+                                       && r.BorrowItemId != null
+                                       && (r.IssueType == IssueTypes.Damaged || r.IssueType == IssueTypes.Burnt), ct);
+
                     await transactions.AddAsync(new InventoryTransaction
                     {
                         Type = InventoryTransactionTypes.Retire,
                         ComponentId = line.ComponentId,
                         CabinetId = line.CabinetId,
                         ItemId = line.ItemId.Value,
-                        QuantityChange = -1,
+                        QuantityChange = fromBorrowIssue ? 0 : -1,
                         Reason = reasonText,
                         CreatedBy = userId,
                         CreatedAt = now,
@@ -482,12 +488,20 @@ public class StockDisposalService : IStockDisposalService
                 }
                 else if (line.ItemId.HasValue)
                 {
+                    var hasDamageIssue = await _uow.Repository<IssueReport>().QueryNoTracking()
+                        .AnyAsync(r => r.ComponentItemId == line.ItemId.Value
+                                       && r.Status == IssueReportStatuses.Confirmed
+                                       && (r.IssueType == IssueTypes.Damaged || r.IssueType == IssueTypes.Burnt), ct);
+                    var restoredStatus = hasDamageIssue
+                        ? ComponentItemStatuses.Damaged
+                        : ComponentItemStatuses.Available;
+
                     var updated = await _uow.Repository<ComponentItem>().Query()
                         .Where(i => i.ItemId == line.ItemId.Value
                                     && i.CabinetId == line.CabinetId
                                     && i.Status == ComponentItemStatuses.Retired)
                         .ExecuteUpdateAsync(s => s
-                            .SetProperty(x => x.Status, ComponentItemStatuses.Available)
+                            .SetProperty(x => x.Status, restoredStatus)
                             .SetProperty(x => x.UpdatedAt, now), ct);
                     if (updated == 0)
                         throw new ConflictException("Có thiết bị đã thay đổi trạng thái sau khi xuất hủy, không thể hủy phiếu");
