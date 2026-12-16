@@ -109,18 +109,53 @@ public class ReportService : IReportService
 
         var lines = await transactions
             .Where(t => t.CreatedAt >= period.FromUtc && t.CreatedAt < period.ToExclusiveUtc)
+            .OrderBy(t => t.CreatedAt)
             .Select(t => new MovementLine
             {
+                TransactionId = t.TransactionId,
                 Type = t.Type,
                 QuantityChange = t.QuantityChange,
                 ItemId = t.ItemId,
                 ReceiptId = t.ReceiptId,
                 CreatedAt = t.CreatedAt,
                 Reason = t.Reason,
+                CabinetCode = t.Cabinet != null ? t.Cabinet.CabinetCode : null,
+                RoomName = t.Cabinet != null ? t.Cabinet.Room.RoomName : null,
+                PerformedByName = t.CreatedByNavigation != null ? t.CreatedByNavigation.FullName : null,
+                ReceiptCode = t.Receipt != null ? t.Receipt.ReceiptCode : null,
+                ItemCode = t.Item != null ? t.Item.ItemCode : null,
             })
             .ToListAsync(ct);
 
-        var types = NetMovements(lines, rooms != null)
+        var netLines = NetMovements(lines, rooms != null)
+            .OrderBy(m => m.CreatedAt)
+            .ThenBy(m => m.TransactionId)
+            .ToList();
+
+        var running = opening;
+        var entries = new List<StockMovementEntryResponse>(netLines.Count);
+        foreach (var m in netLines)
+        {
+            running += m.QuantityChange;
+            entries.Add(new StockMovementEntryResponse
+            {
+                TransactionId = m.TransactionId,
+                CreatedAt = m.CreatedAt,
+                Type = m.Type,
+                QuantityChange = m.QuantityChange,
+                BalanceAfter = running,
+                CabinetCode = m.CabinetCode,
+                RoomName = m.RoomName,
+                ReceiptId = m.ReceiptId,
+                ReceiptCode = m.ReceiptCode,
+                ItemCode = m.ItemCode,
+                PerformedByName = m.PerformedByName,
+                Reason = m.Reason,
+            });
+        }
+        entries.Reverse();
+
+        var types = netLines
             .GroupBy(m => m.Type)
             .Select(g => new StockMovementTypeResponse
             {
@@ -147,6 +182,7 @@ public class ReportService : IReportService
             TotalOut = totalOut,
             ClosingBalance = opening + totalIn - totalOut,
             Types = types,
+            Entries = entries,
         };
     }
 
@@ -665,7 +701,18 @@ public class ReportService : IReportService
         foreach (var line in lines)
         {
             if (line.Type == InventoryTransactionTypes.Move && IsFoundAgain(line))
-                result.Add(new MovementLine { Type = InventoryTransactionTypes.Retire, QuantityChange = line.QuantityChange });
+                result.Add(new MovementLine
+                {
+                    TransactionId = line.TransactionId,
+                    Type = InventoryTransactionTypes.Retire,
+                    QuantityChange = line.QuantityChange,
+                    CreatedAt = line.CreatedAt,
+                    Reason = line.Reason,
+                    CabinetCode = line.CabinetCode,
+                    RoomName = line.RoomName,
+                    PerformedByName = line.PerformedByName,
+                    ItemCode = line.ItemCode,
+                });
             else if (line.Type != InventoryTransactionTypes.Move && !IsReceiptLine(line))
                 result.Add(line);
         }
@@ -676,15 +723,42 @@ public class ReportService : IReportService
         foreach (var move in lines
                      .Where(l => l.Type == InventoryTransactionTypes.Move && !IsFoundAgain(l))
                      .GroupBy(l => new { l.CreatedAt, l.ItemId }))
-            result.Add(new MovementLine { Type = moveType, QuantityChange = move.Sum(l => l.QuantityChange) });
+        {
+            var first = move.First();
+            result.Add(new MovementLine
+            {
+                TransactionId = first.TransactionId,
+                Type = moveType,
+                QuantityChange = move.Sum(l => l.QuantityChange),
+                CreatedAt = first.CreatedAt,
+                Reason = first.Reason,
+                CabinetCode = first.CabinetCode,
+                RoomName = first.RoomName,
+                PerformedByName = first.PerformedByName,
+                ItemCode = first.ItemCode,
+            });
+        }
 
         foreach (var receipt in lines.Where(IsReceiptLine).GroupBy(l => l.ReceiptId))
         {
+            var first = receipt.First();
             var change = receipt.Sum(l => l.QuantityChange);
             var type = InventoryTransactionTypes.Receipt;
             if (change < 0)
                 type = InventoryTransactionTypes.ReceiptCancel;
-            result.Add(new MovementLine { Type = type, QuantityChange = change });
+            result.Add(new MovementLine
+            {
+                TransactionId = first.TransactionId,
+                Type = type,
+                QuantityChange = change,
+                CreatedAt = first.CreatedAt,
+                ReceiptId = first.ReceiptId,
+                ReceiptCode = first.ReceiptCode,
+                CabinetCode = first.CabinetCode,
+                RoomName = first.RoomName,
+                PerformedByName = first.PerformedByName,
+                Reason = first.Reason,
+            });
         }
 
         return result.Where(l => l.QuantityChange != 0);
@@ -947,6 +1021,204 @@ public class ReportService : IReportService
     {
         var page = await GetStockSummaryAsync(query, new PageParams { Page = 1, Size = 5000 }, ct);
         return ExcelExport.BuildStockSummary(page.Items);
+    }
+
+    public async Task<InOutBalanceReportResponse> GetInOutBalanceAsync(
+        InOutBalanceQueryParams query, PageParams paging, CancellationToken ct = default)
+    {
+        var scope = await GetScopeAsync(ct);
+        EnsureSeesStock(scope);
+        var rooms = InventoryRooms(scope, query.RoomId);
+        var period = ReportPeriod.Create(query.FromDate, query.ToDate);
+
+        var compQuery = _uow.Repository<Component>().QueryNoTracking().Where(c => c.IsActive);
+        if (query.CategoryId.HasValue)
+            compQuery = compQuery.Where(c => c.CategoryId == query.CategoryId.Value);
+
+        if (!string.IsNullOrWhiteSpace(query.Search))
+        {
+            var term = query.Search.Trim();
+            compQuery = compQuery.Where(c =>
+                c.ComponentName.Contains(term)
+                || c.ComponentCode.Contains(term)
+                || (c.ShortCode != null && c.ShortCode.Contains(term)));
+        }
+
+        if (rooms != null)
+        {
+            var itemsInRooms = _uow.Repository<ComponentItem>().QueryNoTracking().Where(i => rooms.Contains(i.Cabinet.RoomId));
+            var stocksInRooms = _uow.Repository<ConsumableStock>().QueryNoTracking().Where(s => rooms.Contains(s.Cabinet.RoomId));
+            compQuery = compQuery.Where(c =>
+                c.LabRoomComponents.Any(l => rooms.Contains(l.RoomId))
+                || itemsInRooms.Any(i => i.ComponentId == c.ComponentId)
+                || stocksInRooms.Any(s => s.ComponentId == c.ComponentId));
+        }
+
+        var components = await compQuery
+            .OrderBy(c => c.ComponentName)
+            .Select(c => new
+            {
+                c.ComponentId,
+                Code = c.ShortCode ?? c.ComponentCode,
+                c.ComponentName,
+                CategoryName = c.Category != null ? c.Category.CategoryName : null,
+                c.Unit,
+                c.TrackingType,
+            })
+            .ToListAsync(ct);
+
+        if (components.Count == 0)
+        {
+            return new InOutBalanceReportResponse
+            {
+                FromDate = period.FromDate,
+                ToDate = period.ToDate,
+                TotalClosingValue = scope.SeesAll ? 0m : null,
+                Items = new PagedResult<InOutBalanceRowResponse>
+                {
+                    Items = new List<InOutBalanceRowResponse>(),
+                    PageNumber = paging.Page,
+                    PageSize = paging.Size,
+                    TotalCount = 0,
+                },
+            };
+        }
+
+        var componentIds = components.Select(c => c.ComponentId).ToList();
+
+        var txQuery = _uow.Repository<InventoryTransaction>().QueryNoTracking()
+            .Where(t => componentIds.Contains(t.ComponentId));
+        if (rooms != null)
+            txQuery = txQuery.Where(t => t.CabinetId != null && rooms.Contains(t.Cabinet!.RoomId));
+
+        var openingMap = await txQuery
+            .Where(t => t.CreatedAt < period.FromUtc)
+            .GroupBy(t => t.ComponentId)
+            .Select(g => new { ComponentId = g.Key, Qty = g.Sum(t => t.QuantityChange) })
+            .ToDictionaryAsync(x => x.ComponentId, x => x.Qty, ct);
+
+        var periodTx = await txQuery
+            .Where(t => t.CreatedAt >= period.FromUtc && t.CreatedAt < period.ToExclusiveUtc)
+            .Select(t => new
+            {
+                t.ComponentId,
+                Line = new MovementLine
+                {
+                    Type = t.Type,
+                    QuantityChange = t.QuantityChange,
+                    ItemId = t.ItemId,
+                    ReceiptId = t.ReceiptId,
+                    CreatedAt = t.CreatedAt,
+                    Reason = t.Reason,
+                },
+            })
+            .ToListAsync(ct);
+
+        var periodMap = periodTx
+            .GroupBy(x => x.ComponentId)
+            .ToDictionary(
+                g => g.Key,
+                g =>
+                {
+                    var net = NetMovements(g.Select(x => x.Line).ToList(), rooms != null).ToList();
+                    var inQty = net.Where(m => m.QuantityChange > 0).Sum(m => m.QuantityChange);
+                    var outQty = -net.Where(m => m.QuantityChange < 0).Sum(m => m.QuantityChange);
+                    return (InQty: inQty, OutQty: outQty);
+                });
+
+        Dictionary<Guid, decimal>? priceMap = null;
+        if (scope.SeesAll)
+        {
+            var latestPrices = await CompletedReceiptItems()
+                .Where(ri => componentIds.Contains(ri.ComponentId))
+                .Select(ri => new { ri.ComponentId, ri.UnitPrice, ri.Receipt.ReceivedAt })
+                .ToListAsync(ct);
+
+            priceMap = latestPrices
+                .GroupBy(x => x.ComponentId)
+                .ToDictionary(
+                    g => g.Key,
+                    g => g.OrderByDescending(x => x.ReceivedAt).First().UnitPrice);
+        }
+
+        var rows = new List<InOutBalanceRowResponse>(components.Count);
+        foreach (var c in components)
+        {
+            var opening = openingMap.GetValueOrDefault(c.ComponentId, 0);
+            var (inQty, outQty) = periodMap.GetValueOrDefault(c.ComponentId, (0, 0));
+            var closing = opening + inQty - outQty;
+
+            if (query.OnlyWithActivity && opening == 0 && inQty == 0 && outQty == 0 && closing == 0)
+                continue;
+
+            decimal? unitPrice = null;
+            decimal? closingValue = null;
+            if (priceMap != null && priceMap.TryGetValue(c.ComponentId, out var p))
+            {
+                unitPrice = p;
+                closingValue = Math.Max(0, closing) * p;
+            }
+            else if (scope.SeesAll)
+            {
+                unitPrice = 0m;
+                closingValue = 0m;
+            }
+
+            rows.Add(new InOutBalanceRowResponse
+            {
+                ComponentId = c.ComponentId,
+                ComponentCode = c.Code,
+                ComponentName = c.ComponentName,
+                CategoryName = c.CategoryName,
+                Unit = c.Unit,
+                TrackingType = c.TrackingType,
+                OpeningQty = opening,
+                InQty = inQty,
+                OutQty = outQty,
+                ClosingQty = closing,
+                UnitPrice = unitPrice,
+                ClosingValue = closingValue,
+            });
+        }
+
+        var totalOpening = rows.Sum(r => r.OpeningQty);
+        var totalIn = rows.Sum(r => r.InQty);
+        var totalOut = rows.Sum(r => r.OutQty);
+        var totalClosing = rows.Sum(r => r.ClosingQty);
+        decimal? totalValue = scope.SeesAll ? rows.Sum(r => r.ClosingValue ?? 0m) : null;
+
+        var pageSize = Math.Clamp(paging.Size, 1, 5000);
+        var pageNumber = Math.Clamp(paging.Page, 1, int.MaxValue / pageSize);
+        var pageItems = rows
+            .Skip((pageNumber - 1) * pageSize)
+            .Take(pageSize)
+            .ToList();
+
+        return new InOutBalanceReportResponse
+        {
+            FromDate = period.FromDate,
+            ToDate = period.ToDate,
+            TotalOpeningQty = totalOpening,
+            TotalInQty = totalIn,
+            TotalOutQty = totalOut,
+            TotalClosingQty = totalClosing,
+            TotalClosingValue = totalValue,
+            Items = new PagedResult<InOutBalanceRowResponse>
+            {
+                Items = pageItems,
+                PageNumber = pageNumber,
+                PageSize = pageSize,
+                TotalCount = rows.Count,
+            },
+        };
+    }
+
+    public async Task<ExportFileResponse> ExportInOutBalanceAsync(
+        InOutBalanceQueryParams query, CancellationToken ct = default)
+    {
+        var scope = await GetScopeAsync(ct);
+        var report = await GetInOutBalanceAsync(query, new PageParams { Page = 1, Size = 5000 }, ct);
+        return ExcelExport.BuildInOutBalance(report, scope.SeesAll);
     }
 
     public async Task<ExportFileResponse> ExportLossesAsync(

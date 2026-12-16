@@ -215,8 +215,15 @@ public class StockDisposalService : IStockDisposalService
                     throw new BadRequestException("Mã thiết bị không khớp linh kiện hoặc tủ lưu trữ");
                 if (item.Status == ComponentItemStatuses.Borrowed)
                     throw new ConflictException($"Thiết bị {item.ItemCode} đang được mượn");
-                if (item.Status == ComponentItemStatuses.Lost || item.Status == ComponentItemStatuses.Retired)
-                    throw new ConflictException($"Thiết bị {item.ItemCode} đã ở trạng thái {item.Status}");
+                if (item.Status == ComponentItemStatuses.Lost)
+                    throw new ConflictException($"Thiết bị {item.ItemCode} đang ở trạng thái Thất lạc, không thể xuất hủy");
+                if (item.Status == ComponentItemStatuses.Retired)
+                {
+                    var alreadyDisposed = await _uow.Repository<StockDisposalItem>().QueryNoTracking()
+                        .AnyAsync(sdi => sdi.ItemId == item.ItemId && sdi.Disposal.Status != StockDisposalStatuses.Cancelled, ct);
+                    if (alreadyDisposed)
+                        throw new ConflictException($"Thiết bị {item.ItemCode} đã được lập phiếu xuất hủy");
+                }
             }
 
             disposal.StockDisposalItems.Add(new StockDisposalItem
@@ -358,20 +365,29 @@ public class StockDisposalService : IStockDisposalService
                     .ExecuteUpdateAsync(s => s
                         .SetProperty(x => x.Status, ComponentItemStatuses.Retired)
                         .SetProperty(x => x.UpdatedAt, now), ct);
-                if (updated == 0)
-                    throw new ConflictException("Có thiết bị vừa bị thay đổi trạng thái, không thể xuất hủy");
-
-                await transactions.AddAsync(new InventoryTransaction
+                if (updated > 0)
                 {
-                    Type = InventoryTransactionTypes.Retire,
-                    ComponentId = line.ComponentId,
-                    CabinetId = line.CabinetId,
-                    ItemId = line.ItemId.Value,
-                    QuantityChange = -1,
-                    Reason = reasonText,
-                    CreatedBy = userId,
-                    CreatedAt = now,
-                }, ct);
+                    await transactions.AddAsync(new InventoryTransaction
+                    {
+                        Type = InventoryTransactionTypes.Retire,
+                        ComponentId = line.ComponentId,
+                        CabinetId = line.CabinetId,
+                        ItemId = line.ItemId.Value,
+                        QuantityChange = -1,
+                        Reason = reasonText,
+                        CreatedBy = userId,
+                        CreatedAt = now,
+                    }, ct);
+                }
+                else
+                {
+                    var currentStatus = await _uow.Repository<ComponentItem>().QueryNoTracking()
+                        .Where(i => i.ItemId == line.ItemId.Value)
+                        .Select(i => i.Status)
+                        .FirstOrDefaultAsync(ct);
+                    if (currentStatus != ComponentItemStatuses.Retired)
+                        throw new ConflictException("Có thiết bị vừa bị thay đổi trạng thái, không thể xuất hủy");
+                }
             }
         }
     }

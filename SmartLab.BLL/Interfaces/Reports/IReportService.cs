@@ -14,6 +14,9 @@ public interface IReportService
 
     Task<StockMovementResponse> GetStockMovementsAsync(StockMovementQueryParams query, CancellationToken ct = default);
 
+    Task<InOutBalanceReportResponse> GetInOutBalanceAsync(
+        InOutBalanceQueryParams query, PageParams paging, CancellationToken ct = default);
+
     Task<StockValueResponse> GetStockValueAsync(Guid? roomId, CancellationToken ct = default);
 
     Task<ReceiptReportResponse> GetReceiptReportAsync(ReceiptReportQueryParams query, CancellationToken ct = default);
@@ -40,6 +43,8 @@ public interface IReportService
     Task<DashboardResponse> GetDashboardAsync(CancellationToken ct = default);
 
     Task<ExportFileResponse> ExportStockSummaryAsync(StockSummaryQueryParams query, CancellationToken ct = default);
+
+    Task<ExportFileResponse> ExportInOutBalanceAsync(InOutBalanceQueryParams query, CancellationToken ct = default);
 
     Task<ExportFileResponse> ExportLossesAsync(ReportPeriodQueryParams query, CancellationToken ct = default);
 

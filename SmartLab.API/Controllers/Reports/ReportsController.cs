@@ -54,6 +54,18 @@ public class ReportsController : ControllerBase
         return Ok(ApiResponse<StockMovementResponse>.Ok(result));
     }
 
+    /// <summary>Báo cáo Xuất - Nhập - Tồn kho theo kỳ (tồn đầu kỳ, nhập, xuất, tồn cuối kỳ và giá trị).</summary>
+    [HttpGet("inventory/in-out-balance")]
+    [ProducesResponseType(typeof(ApiResponse<InOutBalanceReportResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> GetInOutBalance(
+        [FromQuery] InOutBalanceQueryParams query, [FromQuery] PageParams paging, CancellationToken ct)
+    {
+        var result = await _reportService.GetInOutBalanceAsync(query, paging, ct);
+        return Ok(ApiResponse<InOutBalanceReportResponse>.Ok(result));
+    }
+
     /// <summary>Giá trị kho hiện tại: con theo giá mua, vật tư tiêu hao theo giá nhập gần nhất; gom theo danh mục và theo lab (chỉ Admin, quản lý kho).</summary>
     [HttpGet("inventory/stock-value")]
     [ProducesResponseType(typeof(ApiResponse<StockValueResponse>), StatusCodes.Status200OK)]
@@ -181,6 +193,15 @@ public class ReportsController : ControllerBase
     public async Task<IActionResult> ExportStockSummary([FromQuery] StockSummaryQueryParams query, CancellationToken ct)
     {
         var file = await _reportService.ExportStockSummaryAsync(query, ct);
+        return File(file.Content, file.ContentType, file.FileName);
+    }
+
+    /// <summary>Xuất báo cáo Xuất - Nhập - Tồn kho ra Excel (.xlsx).</summary>
+    [HttpGet("inventory/in-out-balance/export")]
+    [Produces("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")]
+    public async Task<IActionResult> ExportInOutBalance([FromQuery] InOutBalanceQueryParams query, CancellationToken ct)
+    {
+        var file = await _reportService.ExportInOutBalanceAsync(query, ct);
         return File(file.Content, file.ContentType, file.FileName);
     }
 
