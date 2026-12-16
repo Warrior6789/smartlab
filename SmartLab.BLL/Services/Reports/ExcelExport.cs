@@ -42,6 +42,49 @@ internal static class ExcelExport
         return ToResponse(workbook, $"BaoCao_TonKho_{DateTime.UtcNow:yyyyMMdd_HHmm}.xlsx");
     }
 
+    public static ExportFileResponse BuildInOutBalance(InOutBalanceReportResponse report, bool includeMoney)
+    {
+        using var workbook = new XLWorkbook();
+        var sheet = workbook.Worksheets.Add("XuatNhapTon");
+
+        sheet.Cell(1, 1).Value = "BÁO CÁO XUẤT - NHẬP - TỒN KHO";
+        sheet.Cell(1, 1).Style.Font.Bold = true;
+        sheet.Cell(2, 1).Value = $"Từ ngày: {report.FromDate:yyyy-MM-dd}  Đến ngày: {report.ToDate:yyyy-MM-dd}";
+        sheet.Cell(3, 1).Value =
+            $"Tồn đầu kỳ: {report.TotalOpeningQty} | Nhập trong kỳ: {report.TotalInQty} | Xuất trong kỳ: {report.TotalOutQty} | Tồn cuối kỳ: {report.TotalClosingQty}"
+            + (includeMoney && report.TotalClosingValue.HasValue ? $" | Giá trị cuối kỳ: {report.TotalClosingValue.Value:N0} đ" : "");
+
+        var headers = includeMoney
+            ? new[] { "Mã linh kiện", "Tên linh kiện", "Danh mục", "Đơn vị", "Tồn đầu kỳ", "Nhập trong kỳ", "Xuất trong kỳ", "Tồn cuối kỳ", "Đơn giá", "Giá trị cuối kỳ" }
+            : new[] { "Mã linh kiện", "Tên linh kiện", "Danh mục", "Đơn vị", "Tồn đầu kỳ", "Nhập trong kỳ", "Xuất trong kỳ", "Tồn cuối kỳ" };
+        WriteHeader(sheet, headers, 5);
+
+        var rows = report.Items.Items;
+        for (var i = 0; i < rows.Count; i++)
+        {
+            var r = rows[i];
+            var row = i + 6;
+            sheet.Cell(row, 1).Value = r.ComponentCode;
+            sheet.Cell(row, 2).Value = r.ComponentName;
+            sheet.Cell(row, 3).Value = r.CategoryName ?? "";
+            sheet.Cell(row, 4).Value = r.Unit;
+            sheet.Cell(row, 5).Value = r.OpeningQty;
+            sheet.Cell(row, 6).Value = r.InQty;
+            sheet.Cell(row, 7).Value = r.OutQty;
+            sheet.Cell(row, 8).Value = r.ClosingQty;
+            if (includeMoney)
+            {
+                sheet.Cell(row, 9).Value = r.UnitPrice.HasValue ? (double)r.UnitPrice.Value : 0;
+                sheet.Cell(row, 9).Style.NumberFormat.Format = "#,##0";
+                sheet.Cell(row, 10).Value = r.ClosingValue.HasValue ? (double)r.ClosingValue.Value : 0;
+                sheet.Cell(row, 10).Style.NumberFormat.Format = "#,##0";
+            }
+        }
+
+        FinalizeSheet(sheet, headers.Length);
+        return ToResponse(workbook, $"BaoCao_XuatNhapTon_{DateTime.UtcNow:yyyyMMdd_HHmm}.xlsx");
+    }
+
     public static ExportFileResponse BuildLosses(LossReportResponse report)
     {
         using var workbook = new XLWorkbook();
