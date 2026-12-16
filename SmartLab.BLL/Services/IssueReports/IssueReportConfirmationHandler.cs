@@ -11,6 +11,7 @@ internal static class IssueReportConfirmationHandler
 {
     private const string ComponentItemBorrowed = "Borrowed";
     private const string ComponentItemAvailable = "Available";
+    private const string ComponentItemDamaged = "Damaged";
     private const string ComponentItemRetired = "Retired";
     private const string ComponentItemLost = "Lost";
     private const string BorrowItemIssued = "Issued";
@@ -33,7 +34,7 @@ internal static class IssueReportConfirmationHandler
             : ComponentItemAvailable;
         var finalItemStatus = report.IssueType == IssueTypes.Lost
             ? ComponentItemLost
-            : ComponentItemRetired;
+            : ComponentItemDamaged;
 
         var affectedItems = await uow.Repository<ComponentItem>().Query()
             .Where(item => item.ItemId == report.ComponentItemId &&
@@ -67,22 +68,25 @@ internal static class IssueReportConfirmationHandler
                 throw new ConflictException("Dòng mượn đã thay đổi, không thể xác nhận sự cố");
         }
 
-        var reasonPrefix = report.IssueType == IssueTypes.Lost ? "Thất lạc" : "Thanh lý";
-        var reason = AppendNote($"{reasonPrefix}: sự cố {report.IssueReportId}", note);
-        await uow.Repository<InventoryTransaction>().AddAsync(new InventoryTransaction
+        // Hư hỏng/cháy giữ ở trạng thái Damaged (chờ lập Phiếu xuất hủy); chỉ ghi giao dịch Retire ngay với Lost.
+        if (report.IssueType == IssueTypes.Lost)
         {
-            TransactionId = Guid.NewGuid(),
-            Type = InventoryRetire,
-            ComponentId = report.ComponentItem.ComponentId,
-            CabinetId = report.ComponentItem.CabinetId,
-            ItemId = report.ComponentItem.ItemId,
-            // Borrowing already deducted an issued item through its Borrow transaction.
-            QuantityChange = report.BorrowItemId.HasValue ? 0 : -1,
-            Reason = reason,
-            CreatedBy = actorId,
-            CreatedAt = now,
-            BorrowRequestId = report.BorrowItem?.BorrowRequestId,
-        }, ct);
+            var reason = AppendNote($"Thất lạc: sự cố {report.IssueReportId}", note);
+            await uow.Repository<InventoryTransaction>().AddAsync(new InventoryTransaction
+            {
+                TransactionId = Guid.NewGuid(),
+                Type = InventoryRetire,
+                ComponentId = report.ComponentItem.ComponentId,
+                CabinetId = report.ComponentItem.CabinetId,
+                ItemId = report.ComponentItem.ItemId,
+                // Borrowing already deducted an issued item through its Borrow transaction.
+                QuantityChange = report.BorrowItemId.HasValue ? 0 : -1,
+                Reason = reason,
+                CreatedBy = actorId,
+                CreatedAt = now,
+                BorrowRequestId = report.BorrowItem?.BorrowRequestId,
+            }, ct);
+        }
     }
 
     private static string AppendNote(string prefix, string? note)

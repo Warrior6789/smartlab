@@ -24,6 +24,8 @@ public class ComponentResponse
     public string Unit { get; set; } = string.Empty;
     public int TotalQuantity { get; set; }
     public int AvailableQuantity { get; set; }
+    public int BorrowedQuantity { get; set; }
+    public int DamagedQuantity { get; set; }
 
     /// <summary>What can still be borrowed: AvailableQuantity minus what approved requests hold, as checked when sending one.</summary>
     public int BorrowableQuantity { get; set; }

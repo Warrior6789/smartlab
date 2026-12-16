@@ -110,6 +110,12 @@ public class ComponentService : IComponentService
                 AvailableQuantity = c.TrackingType == ComponentTrackingTypes.Consumable
                     ? c.ConsumableStocks.Sum(st => st.Quantity)
                     : c.ComponentItems.Count(i => i.Status == ComponentItemStatuses.Available),
+                BorrowedQuantity = c.TrackingType == ComponentTrackingTypes.Consumable
+                    ? 0
+                    : c.ComponentItems.Count(i => i.Status == ComponentItemStatuses.Borrowed),
+                DamagedQuantity = c.TrackingType == ComponentTrackingTypes.Consumable
+                    ? 0
+                    : c.ComponentItems.Count(i => i.Status == ComponentItemStatuses.Damaged),
                 MinStock = c.MinStock,
                 LatestUnitPrice = c.StockReceiptItems
                     .Where(i => i.Receipt.Status == StockReceiptStatuses.Completed && i.UnitPrice > 0)
@@ -160,6 +166,12 @@ public class ComponentService : IComponentService
                                 AvailableQuantity = c.TrackingType == ComponentTrackingTypes.Consumable
                                     ? c.ConsumableStocks.Sum(st => st.Quantity)
                                     : c.ComponentItems.Count(i => i.Status == ComponentItemStatuses.Available),
+                                BorrowedQuantity = c.TrackingType == ComponentTrackingTypes.Consumable
+                                    ? 0
+                                    : c.ComponentItems.Count(i => i.Status == ComponentItemStatuses.Borrowed),
+                                DamagedQuantity = c.TrackingType == ComponentTrackingTypes.Consumable
+                                    ? 0
+                                    : c.ComponentItems.Count(i => i.Status == ComponentItemStatuses.Damaged),
                                 MinStock = c.MinStock,
                                 LatestUnitPrice = c.StockReceiptItems
                                     .Where(i => i.Receipt.Status == StockReceiptStatuses.Completed && i.UnitPrice > 0)
