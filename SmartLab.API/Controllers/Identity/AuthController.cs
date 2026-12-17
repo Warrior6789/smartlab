@@ -1,4 +1,4 @@
-using Microsoft.AspNetCore.Authorization;
+﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SmartLab.BLL.Common;
 using SmartLab.BLL.DTOs.Identity;
@@ -12,23 +12,10 @@ namespace SmartLab.API.Controllers.Identity;
 public class AuthController : ControllerBase
 {
     private readonly IAuthService _authService;
-    private readonly IAccountActivationService _activationService;
 
-    public AuthController(IAuthService authService, IAccountActivationService activationService)
+    public AuthController(IAuthService authService)
     {
         _authService = authService;
-        _activationService = activationService;
-    }
-
-    /// <summary>Kích hoạt tài khoản mới bằng mã trong link của email.</summary>
-    [AllowAnonymous]
-    [HttpPost("activate")]
-    [ProducesResponseType(typeof(ApiResponse<ActivateAccountResponse>), StatusCodes.Status200OK)]
-    [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status400BadRequest)]
-    public async Task<IActionResult> Activate([FromBody] ActivateAccountRequest request, CancellationToken ct)
-    {
-        var result = await _activationService.ActivateAsync(request, ct);
-        return Ok(ApiResponse<ActivateAccountResponse>.Ok(result, "Kích hoạt tài khoản thành công"));
     }
 
     /// <summary>Gửi mã đặt lại mật khẩu tới email.</summary>

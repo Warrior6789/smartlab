@@ -23,15 +23,22 @@ internal static class RoomStock
         IUnitOfWork uow, ICurrentUserService user, Guid fromCabinetId, Guid toCabinetId, bool cabinetOnly, CancellationToken ct)
     {
         var sameRoom = await SameRoomAsync(uow, fromCabinetId, toCabinetId, ct);
-        if (user.HasPermission(PermissionCodes.ComponentManage))
+        if (!sameRoom)
+            throw new BadRequestException("Không được chuyển đồ sang lab khác, chỉ chuyển giữa các tủ trong cùng một lab");
+        if (user.IsInRole(RoleNames.Admin))
+            return;
+
+        // Restoring a lost unit or correcting a stock receipt stays with the inventory manager; a plain move between
+        // cabinets is done by the staff of the lab that holds them.
+        if (!cabinetOnly)
         {
-            if (!sameRoom)
-                throw new BadRequestException("Không được chuyển đồ sang lab khác, chỉ chuyển giữa các tủ trong cùng một lab");
+            if (!user.HasPermission(PermissionCodes.ComponentManage))
+                throw new ForbiddenException("Chỉ quản lý kho được đưa thiết bị về kho hoặc chuyển hàng theo phiếu nhập");
             return;
         }
 
-        if (!user.HasPermission(PermissionCodes.BorrowIssue) || !cabinetOnly || !sameRoom)
-            throw new ForbiddenException("Chỉ được chuyển hàng giữa các tủ trong cùng một lab");
+        if (!user.HasPermission(PermissionCodes.BorrowIssue))
+            throw new ForbiddenException("Chỉ nhân viên phụ trách lab được chuyển hàng giữa các tủ");
 
         var userId = user.UserId ?? throw new UnauthorizedException();
         var assigned = await uow.Repository<StorageCabinet>().QueryNoTracking()

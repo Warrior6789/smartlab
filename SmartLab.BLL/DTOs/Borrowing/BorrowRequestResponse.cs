@@ -23,6 +23,11 @@ public class BorrowRequestResponse
 
     public string? ProjectTitle { get; set; }
 
+    public string? TeamName { get; set; }
+
+    /// <summary>A "Mượn thêm" request of the project, not its first one.</summary>
+    public bool IsSupplementary { get; set; }
+
     /// <summary>The pickup lab: where the student picks up and returns.</summary>
     public Guid RoomId { get; set; }
 
@@ -42,4 +47,8 @@ public class BorrowRequestResponse
     public DateTime? ReturnedAt { get; set; }
 
     public int ItemCount { get; set; }
+
+    public bool HasLostItems { get; set; }
+
+    public bool AllItemsLost { get; set; }
 }

@@ -1,4 +1,5 @@
 using SmartLab.BLL.Common;
+using SmartLab.BLL.DTOs.Common;
 using SmartLab.BLL.DTOs.Inventory;
 
 namespace SmartLab.BLL.Interfaces.Inventory;
@@ -35,4 +36,7 @@ public interface IStockReceiptService
     /// Units are deleted; the receipt and its lines stay as history with status Cancelled.
     /// </summary>
     Task<StockReceiptDetailResponse> CancelReceiptAsync(Guid receiptId, CancelStockReceiptRequest request, CancellationToken ct = default);
+
+    /// <summary>Exports the stock receipt to an Excel workbook laid out like form 01-VT.</summary>
+    Task<ExportFileResponse> ExportReceiptAsync(Guid receiptId, CancellationToken ct = default);
 }

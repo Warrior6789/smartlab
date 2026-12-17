@@ -6,11 +6,23 @@ public static class SystemSettingKeys
     /// <summary>Components come back this many days before the semester ends (0 or more; 7 when missing).</summary>
     public const string BorrowDaysBeforeSemesterEnd = "BORROW_DAYS_BEFORE_SEMESTER_END";
 
+    /// <summary>New and supplementary borrow requests stop this many days before due_date (0 or more; 3 when missing).</summary>
+    public const string BorrowCutoffDaysBeforeDue = "BORROW_CUTOFF_DAYS_BEFORE_DUE";
+
+    /// <summary>Maximum supplementary borrow submissions per project, excluding rejected/cancelled (0 or more; 3 when missing).</summary>
+    public const string SupplementaryBorrowMaxTimes = "SUPPLEMENTARY_BORROW_MAX_TIMES";
+
     /// <summary>Vietnam date (yyyy-MM-dd) of the last daily due / overdue reminder run, so each day runs only once.</summary>
     public const string BorrowReminderLastRun = "BORROW_REMINDER_LAST_RUN";
 
     /// <summary>Vietnam hour (0-23) from which the daily due / overdue reminders are sent.</summary>
     public const string BorrowReminderHour = "BORROW_REMINDER_HOUR";
+
+    /// <summary>Days overdue after which assigned lab staff are alerted to contact the borrower (3 when missing).</summary>
+    public const string BorrowOverdueStaffAlertDays = "BORROW_OVERDUE_STAFF_ALERT_DAYS";
+
+    /// <summary>Days overdue after which the class lecturer is alerted to follow up with the borrower (7 when missing).</summary>
+    public const string BorrowOverdueLecturerAlertDays = "BORROW_OVERDUE_LECTURER_ALERT_DAYS";
 
     /// <summary>Highest max_students a class can have (1 to ClassRules.AbsoluteMaxStudents; 35 when missing).</summary>
     public const string ClassMaxStudentsLimit = "CLASS_MAX_STUDENTS_LIMIT";

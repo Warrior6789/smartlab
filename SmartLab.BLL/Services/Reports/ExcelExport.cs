@@ -1,0 +1,471 @@
+using ClosedXML.Excel;
+using SmartLab.BLL.DTOs.Common;
+using SmartLab.BLL.DTOs.Inventory;
+using SmartLab.BLL.DTOs.Reports;
+
+namespace SmartLab.BLL.Services.Reports;
+
+internal static class ExcelExport
+{
+    private const string ExcelContentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+    public static ExportFileResponse BuildStockSummary(IReadOnlyList<StockSummaryResponse> rows)
+    {
+        using var workbook = new XLWorkbook();
+        var sheet = workbook.Worksheets.Add("TonKho");
+
+        var headers = new[]
+        {
+            "Mã linh kiện", "Tên linh kiện", "Danh mục", "Loại quản lý", "Đơn vị",
+            "Sẵn sàng", "Đang mượn", "Mất/Thanh lý", "Tổng tồn hệ thống", "Tồn tối thiểu", "Cảnh báo thiếu"
+        };
+        WriteHeader(sheet, headers);
+
+        for (var i = 0; i < rows.Count; i++)
+        {
+            var r = rows[i];
+            var row = i + 2;
+            sheet.Cell(row, 1).Value = r.ComponentCode;
+            sheet.Cell(row, 2).Value = r.ComponentName;
+            sheet.Cell(row, 3).Value = r.CategoryName;
+            sheet.Cell(row, 4).Value = r.TrackingType;
+            sheet.Cell(row, 5).Value = r.Unit;
+            sheet.Cell(row, 6).Value = r.Available;
+            sheet.Cell(row, 7).Value = r.Borrowed;
+            sheet.Cell(row, 8).Value = r.LostOrRetired;
+            sheet.Cell(row, 9).Value = r.SystemQuantity;
+            sheet.Cell(row, 10).Value = r.MinStock.HasValue ? r.MinStock.Value : "";
+            sheet.Cell(row, 11).Value = r.IsLowStock ? "Thiếu hàng" : "Bình thường";
+        }
+
+        FinalizeSheet(sheet, headers.Length);
+        return ToResponse(workbook, $"BaoCao_TonKho_{DateTime.UtcNow:yyyyMMdd_HHmm}.xlsx");
+    }
+
+    public static ExportFileResponse BuildInOutBalance(InOutBalanceReportResponse report, bool includeMoney)
+    {
+        using var workbook = new XLWorkbook();
+        var sheet = workbook.Worksheets.Add("XuatNhapTon");
+
+        sheet.Cell(1, 1).Value = "BÁO CÁO XUẤT - NHẬP - TỒN KHO";
+        sheet.Cell(1, 1).Style.Font.Bold = true;
+        sheet.Cell(2, 1).Value = $"Từ ngày: {report.FromDate:yyyy-MM-dd}  Đến ngày: {report.ToDate:yyyy-MM-dd}";
+        sheet.Cell(3, 1).Value =
+            $"Tồn đầu kỳ: {report.TotalOpeningQty} | Nhập trong kỳ: {report.TotalInQty} | Xuất trong kỳ: {report.TotalOutQty} | Tồn cuối kỳ: {report.TotalClosingQty}"
+            + (includeMoney && report.TotalClosingValue.HasValue ? $" | Giá trị cuối kỳ: {report.TotalClosingValue.Value:N0} đ" : "");
+
+        var headers = includeMoney
+            ? new[] { "Mã linh kiện", "Tên linh kiện", "Danh mục", "Đơn vị", "Tồn đầu kỳ", "Nhập trong kỳ", "Xuất trong kỳ", "Tồn cuối kỳ", "Đơn giá", "Giá trị cuối kỳ" }
+            : new[] { "Mã linh kiện", "Tên linh kiện", "Danh mục", "Đơn vị", "Tồn đầu kỳ", "Nhập trong kỳ", "Xuất trong kỳ", "Tồn cuối kỳ" };
+        WriteHeader(sheet, headers, 5);
+
+        var rows = report.Items.Items;
+        for (var i = 0; i < rows.Count; i++)
+        {
+            var r = rows[i];
+            var row = i + 6;
+            sheet.Cell(row, 1).Value = r.ComponentCode;
+            sheet.Cell(row, 2).Value = r.ComponentName;
+            sheet.Cell(row, 3).Value = r.CategoryName ?? "";
+            sheet.Cell(row, 4).Value = r.Unit;
+            sheet.Cell(row, 5).Value = r.OpeningQty;
+            sheet.Cell(row, 6).Value = r.InQty;
+            sheet.Cell(row, 7).Value = r.OutQty;
+            sheet.Cell(row, 8).Value = r.ClosingQty;
+            if (includeMoney)
+            {
+                sheet.Cell(row, 9).Value = r.UnitPrice.HasValue ? (double)r.UnitPrice.Value : 0;
+                sheet.Cell(row, 9).Style.NumberFormat.Format = "#,##0";
+                sheet.Cell(row, 10).Value = r.ClosingValue.HasValue ? (double)r.ClosingValue.Value : 0;
+                sheet.Cell(row, 10).Style.NumberFormat.Format = "#,##0";
+            }
+        }
+
+        FinalizeSheet(sheet, headers.Length);
+        return ToResponse(workbook, $"BaoCao_XuatNhapTon_{DateTime.UtcNow:yyyyMMdd_HHmm}.xlsx");
+    }
+
+    public static ExportFileResponse BuildLosses(LossReportResponse report)
+    {
+        using var workbook = new XLWorkbook();
+        var sheet = workbook.Worksheets.Add("HaoHut");
+
+        sheet.Cell(1, 1).Value = "BÁO CÁO HAO HỤT - MẤT - THANH LÝ";
+        sheet.Cell(1, 1).Style.Font.Bold = true;
+        sheet.Cell(2, 1).Value = $"Từ ngày: {report.FromDate:yyyy-MM-dd}  Đến ngày: {report.ToDate:yyyy-MM-dd}";
+        sheet.Cell(3, 1).Value = $"Tổng mất (con): {report.LostUnits} | Tổng thanh lý (con): {report.RetiredUnits} | Điều chỉnh giảm (vật tư): {report.AdjustedOutQuantity} | Tổng giá trị: {report.TotalValue:N0}";
+
+        var headers = new[]
+        {
+            "Mã linh kiện", "Tên linh kiện", "Loại quản lý",
+            "Số lượng mất (con)", "Số lượng thanh lý (con)", "Điều chỉnh giảm (vật tư)", "Giá trị hao hụt"
+        };
+        WriteHeader(sheet, headers, 5);
+
+        for (var i = 0; i < report.Items.Count; i++)
+        {
+            var item = report.Items[i];
+            var row = i + 6;
+            sheet.Cell(row, 1).Value = item.ComponentCode;
+            sheet.Cell(row, 2).Value = item.ComponentName;
+            sheet.Cell(row, 3).Value = item.TrackingType;
+            sheet.Cell(row, 4).Value = item.LostUnits;
+            sheet.Cell(row, 5).Value = item.RetiredUnits;
+            sheet.Cell(row, 6).Value = item.AdjustedOutQuantity;
+            sheet.Cell(row, 7).Value = item.Value;
+        }
+
+        FinalizeSheet(sheet, headers.Length);
+        return ToResponse(workbook, $"BaoCao_HaoHut_{DateTime.UtcNow:yyyyMMdd_HHmm}.xlsx");
+    }
+
+    public static ExportFileResponse BuildOverdueBorrows(IReadOnlyList<OverdueBorrowResponse> rows)
+    {
+        using var workbook = new XLWorkbook();
+        var sheet = workbook.Worksheets.Add("QuaHan");
+
+        var headers = new[]
+        {
+            "Mã đơn", "Người mượn", "MSSV / Username", "Lớp", "Đề tài",
+            "Phòng lab", "Hạn trả", "Số ngày trễ", "Linh kiện chưa trả"
+        };
+        WriteHeader(sheet, headers);
+
+        for (var i = 0; i < rows.Count; i++)
+        {
+            var r = rows[i];
+            var row = i + 2;
+            var itemsText = string.Join("; ", r.OutstandingItems.Select(x =>
+                x.ItemCode != null
+                    ? $"{x.ComponentCode} ({x.ItemCode})"
+                    : $"{x.ComponentCode} x{x.Quantity}"));
+
+            sheet.Cell(row, 1).Value = r.RequestCode;
+            sheet.Cell(row, 2).Value = r.RequesterName;
+            sheet.Cell(row, 3).Value = r.RequesterUsername;
+            sheet.Cell(row, 4).Value = r.ClassCode ?? "";
+            sheet.Cell(row, 5).Value = r.ProjectTitle ?? "";
+            sheet.Cell(row, 6).Value = r.RoomCode;
+            sheet.Cell(row, 7).Value = r.DueDate.ToString("yyyy-MM-dd");
+            sheet.Cell(row, 8).Value = r.DaysOverdue;
+            sheet.Cell(row, 9).Value = itemsText;
+        }
+
+        FinalizeSheet(sheet, headers.Length);
+        return ToResponse(workbook, $"BaoCao_QuaHan_{DateTime.UtcNow:yyyyMMdd_HHmm}.xlsx");
+    }
+
+    public static ExportFileResponse BuildInventoryAudit(InventoryAuditDetailResponse audit)
+    {
+        using var workbook = new XLWorkbook();
+        var sheet = workbook.Worksheets.Add("KiemKe");
+
+        sheet.Cell(1, 1).Value = "BIÊN BẢN KIỂM KÊ KHO";
+        sheet.Cell(1, 1).Style.Font.Bold = true;
+        var scopeLabel = !string.IsNullOrEmpty(audit.CabinetCode)
+            ? $"Tủ: {audit.CabinetCode} - {audit.CabinetName}"
+            : $"Nhóm hàng: {audit.TrackingType ?? "Tất cả"}";
+        sheet.Cell(2, 1).Value = $"Phòng: {audit.RoomCode} | {scopeLabel} | Trạng thái: {audit.Status}";
+        sheet.Cell(3, 1).Value = $"Người kiểm: {audit.AuditorName} | Ngày kiểm: {audit.AuditDate:yyyy-MM-dd HH:mm} | Người duyệt: {audit.ReviewedByName ?? "-"}";
+
+        if (audit.Differences.Count > 0)
+        {
+            var headers = new[] { "Loại giao dịch", "Mã linh kiện", "Tên linh kiện", "Mã con", "Serial", "Thay đổi SL", "Lý do", "Thời gian" };
+            WriteHeader(sheet, headers, 5);
+
+            for (var i = 0; i < audit.Differences.Count; i++)
+            {
+                var d = audit.Differences[i];
+                var row = i + 6;
+                sheet.Cell(row, 1).Value = d.Type;
+                sheet.Cell(row, 2).Value = d.ComponentCode;
+                sheet.Cell(row, 3).Value = d.ComponentName;
+                sheet.Cell(row, 4).Value = d.ItemCode ?? "";
+                sheet.Cell(row, 5).Value = d.SerialNumber ?? "";
+                sheet.Cell(row, 6).Value = d.QuantityChange;
+                sheet.Cell(row, 7).Value = d.Reason ?? "";
+                sheet.Cell(row, 8).Value = d.CreatedAt.ToString("yyyy-MM-dd HH:mm");
+            }
+            FinalizeSheet(sheet, headers.Length);
+        }
+        else if (audit.SubmittedCounts.Count > 0 || audit.MissingItems.Count > 0)
+        {
+            var headers = new[] { "Loại", "Mã linh kiện", "Tên linh kiện", "Mã con / SL hệ thống", "SL đếm / Trạng thái" };
+            WriteHeader(sheet, headers, 5);
+            var row = 6;
+            foreach (var c in audit.SubmittedCounts)
+            {
+                sheet.Cell(row, 1).Value = "Vật tư tiêu hao";
+                sheet.Cell(row, 2).Value = c.ComponentCode;
+                sheet.Cell(row, 3).Value = c.ComponentName;
+                sheet.Cell(row, 4).Value = c.SystemQuantity;
+                sheet.Cell(row, 5).Value = c.CountedQuantity;
+                row++;
+            }
+            foreach (var m in audit.MissingItems)
+            {
+                sheet.Cell(row, 1).Value = "Thiếu thiết bị";
+                sheet.Cell(row, 2).Value = m.ComponentCode;
+                sheet.Cell(row, 3).Value = m.ComponentName;
+                sheet.Cell(row, 4).Value = m.ItemCode;
+                sheet.Cell(row, 5).Value = "Báo thiếu";
+                row++;
+            }
+            FinalizeSheet(sheet, headers.Length);
+        }
+        else
+        {
+            var draftCounts = (audit.Draft?.Lines ?? new List<AuditDraftLineResponse>())
+                .Where(l => l.CountedQuantity.HasValue)
+                .ToDictionary(l => l.ComponentId, l => l.CountedQuantity!.Value);
+            var draftMissing = (audit.Draft?.MissingItemIds ?? new List<Guid>()).ToHashSet();
+
+            var headers = new[] { "Loại", "Mã linh kiện", "Tên linh kiện", "Vị trí tủ (gợi ý)", "Mã con / SL hệ thống", "SL đếm / Trạng thái" };
+            WriteHeader(sheet, headers, 5);
+            var row = 6;
+            foreach (var c in audit.Consumables)
+            {
+                sheet.Cell(row, 1).Value = "Vật tư tiêu hao";
+                sheet.Cell(row, 2).Value = c.ComponentCode;
+                sheet.Cell(row, 3).Value = c.ComponentName;
+                sheet.Cell(row, 4).Value = c.CabinetCode ?? "";
+                sheet.Cell(row, 5).Value = c.SystemQuantity;
+                sheet.Cell(row, 6).Value = draftCounts.TryGetValue(c.ComponentId, out var counted) ? counted : "Chờ kiểm";
+                row++;
+            }
+            foreach (var item in audit.Items)
+            {
+                sheet.Cell(row, 1).Value = "Thiết bị";
+                sheet.Cell(row, 2).Value = item.ComponentCode;
+                sheet.Cell(row, 3).Value = item.ComponentName;
+                sheet.Cell(row, 4).Value = item.CabinetCode ?? "";
+                sheet.Cell(row, 5).Value = item.ItemCode;
+                sheet.Cell(row, 6).Value = draftMissing.Contains(item.ItemId) ? "Báo thiếu (tạm)" : "Chờ kiểm";
+                row++;
+            }
+            FinalizeSheet(sheet, headers.Length);
+        }
+
+        return ToResponse(workbook, $"BienBan_KiemKe_{audit.CabinetCode ?? audit.RoomCode}_{audit.AuditDate:yyyyMMdd}.xlsx");
+    }
+
+    public static ExportFileResponse BuildStockDisposal(StockDisposalDetailResponse disposal)
+    {
+        using var workbook = new XLWorkbook();
+        var sheet = workbook.Worksheets.Add("XuatHuy");
+
+        sheet.Cell(1, 1).Value = "BIÊN BẢN XUẤT HỦY / THANH LÝ";
+        sheet.Cell(1, 1).Style.Font.Bold = true;
+        sheet.Cell(2, 1).Value = $"Mã phiếu: {disposal.DisposalCode} | Phòng: {disposal.RoomCode} - {disposal.RoomName} | Trạng thái: {disposal.Status}";
+        sheet.Cell(3, 1).Value = $"Người lập: {disposal.CreatedByName} | Ngày lập: {disposal.CreatedAt:yyyy-MM-dd HH:mm} | Người duyệt: {disposal.ReviewedByName ?? "-"}";
+        sheet.Cell(4, 1).Value = $"Lý do: {disposal.Reason}";
+
+        var headers = new[] { "Mã linh kiện", "Tên linh kiện", "Loại quản lý", "Tủ", "Mã con", "Serial", "Số lượng", "Ghi chú" };
+        WriteHeader(sheet, headers, 6);
+
+        for (var i = 0; i < disposal.Items.Count; i++)
+        {
+            var item = disposal.Items[i];
+            var row = i + 7;
+            sheet.Cell(row, 1).Value = item.ComponentCode;
+            sheet.Cell(row, 2).Value = item.ComponentName;
+            sheet.Cell(row, 3).Value = item.TrackingType;
+            sheet.Cell(row, 4).Value = item.CabinetCode;
+            sheet.Cell(row, 5).Value = item.ItemCode ?? "";
+            sheet.Cell(row, 6).Value = item.SerialNumber ?? "";
+            sheet.Cell(row, 7).Value = item.Quantity;
+            sheet.Cell(row, 8).Value = item.Note ?? "";
+        }
+
+        FinalizeSheet(sheet, headers.Length);
+        return ToResponse(workbook, $"BienBan_XuatHuy_{disposal.DisposalCode}.xlsx");
+    }
+
+    public static ExportFileResponse BuildStockReceipt(StockReceiptDetailResponse receipt)
+    {
+        using var workbook = new XLWorkbook();
+        var sheet = workbook.Worksheets.Add("PhieuNhapKho");
+        sheet.Style.Font.FontName = "Times New Roman";
+        sheet.Style.Font.FontSize = 11;
+
+        var vnTz = TimeZoneInfo.FindSystemTimeZoneById(
+            OperatingSystem.IsWindows() ? "SE Asia Standard Time" : "Asia/Ho_Chi_Minh");
+        var receivedLocal = TimeZoneInfo.ConvertTimeFromUtc(
+            DateTime.SpecifyKind(receipt.ReceivedAt, DateTimeKind.Utc), vnTz);
+        var invoiceLocal = receipt.InvoiceDate.HasValue
+            ? TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(receipt.InvoiceDate.Value, DateTimeKind.Utc), vnTz)
+            : (DateTime?)null;
+
+        sheet.Range(1, 1, 1, 9).Merge().Value = "Đơn vị: SmartLabKit";
+        sheet.Cell(1, 1).Style.Font.Bold = true;
+
+        var titleRange = sheet.Range(3, 1, 3, 9).Merge();
+        titleRange.Value = "PHIẾU NHẬP KHO";
+        titleRange.Style.Font.Bold = true;
+        titleRange.Style.Font.FontSize = 15;
+        titleRange.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+
+        var dateLine = sheet.Range(5, 1, 5, 9).Merge();
+        dateLine.Value = $"Ngày {receivedLocal:dd} tháng {receivedLocal:MM} năm {receivedLocal:yyyy}";
+        dateLine.Style.Font.Italic = true;
+        dateLine.Style.Font.Bold = true;
+        dateLine.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+
+        var codeLine = sheet.Range(6, 1, 6, 9).Merge();
+        codeLine.Value = $"Số: {receipt.ReceiptCode}";
+        codeLine.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+
+        var labsText = string.Join(", ", receipt.Items
+            .Select(i => i.CabinetCode)
+            .Where(c => !string.IsNullOrWhiteSpace(c))
+            .Select(c => System.Text.RegularExpressions.Regex.Replace(c, @"-T\d+$", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+            .Distinct());
+        var statusText = receipt.Status == "Cancelled" ? "Đã hủy" : "Hoàn tất";
+        var invoiceDateText = invoiceLocal.HasValue
+            ? $"ngày {invoiceLocal.Value:dd} tháng {invoiceLocal.Value:MM} năm {invoiceLocal.Value:yyyy}"
+            : "ngày ..... tháng ..... năm ........";
+
+        sheet.Range(8, 1, 8, 9).Merge().Value = $"- Nhà cung cấp / Người giao: {receipt.SupplierName}";
+        sheet.Range(9, 1, 9, 9).Merge().Value = $"- Theo hóa đơn số {(string.IsNullOrWhiteSpace(receipt.InvoiceNumber) ? "............." : receipt.InvoiceNumber)} {invoiceDateText}";
+        sheet.Range(10, 1, 10, 5).Merge().Value = $"- Nhập tại lab: {(string.IsNullOrWhiteSpace(labsText) ? "—" : labsText)}";
+        sheet.Range(10, 6, 10, 9).Merge().Value = $"Trạng thái: {statusText}";
+        sheet.Range(11, 1, 11, 9).Merge().Value = $"- Ghi chú: {(string.IsNullOrWhiteSpace(receipt.Note) ? "—" : receipt.Note)}";
+
+        const int h1 = 13;
+        const int h2 = 14;
+        const int h3 = 15;
+
+        sheet.Range(h1, 1, h2, 1).Merge().Value = "STT";
+        sheet.Range(h1, 2, h2, 2).Merge().Value = "Tên, nhãn hiệu, quy cách, phẩm chất linh kiện";
+        sheet.Range(h1, 3, h2, 3).Merge().Value = "Mã số";
+        sheet.Range(h1, 4, h2, 4).Merge().Value = "Đơn vị tính";
+        sheet.Range(h1, 5, h2, 5).Merge().Value = "Tủ lưu trữ";
+        sheet.Range(h1, 6, h1, 7).Merge().Value = "Số lượng";
+        sheet.Cell(h2, 6).Value = "Theo chứng từ";
+        sheet.Cell(h2, 7).Value = "Thực nhập";
+        sheet.Range(h1, 8, h2, 8).Merge().Value = "Đơn giá";
+        sheet.Range(h1, 9, h2, 9).Merge().Value = "Thành tiền";
+
+        var colCodes = new[] { "A", "B", "C", "D", "E", "1", "2", "3", "4" };
+        for (var c = 1; c <= 9; c++)
+            sheet.Cell(h3, c).Value = colCodes[c - 1];
+
+        var headerArea = sheet.Range(h1, 1, h3, 9);
+        headerArea.Style.Font.Bold = true;
+        headerArea.Style.Fill.BackgroundColor = XLColor.FromHtml("#F8FAFC");
+        headerArea.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+        headerArea.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
+        headerArea.Style.Alignment.WrapText = true;
+        sheet.Row(h1).Height = 22;
+        sheet.Row(h2).Height = 24;
+
+        var currentRow = h3 + 1;
+        var totalDocQty = 0;
+        var totalQty = 0;
+        foreach (var item in receipt.Items)
+        {
+            sheet.Cell(currentRow, 1).Value = item.LineNo;
+            sheet.Cell(currentRow, 1).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+            sheet.Cell(currentRow, 2).Value = item.ComponentName;
+            sheet.Cell(currentRow, 2).Style.Alignment.WrapText = true;
+            sheet.Cell(currentRow, 3).Value = item.ComponentCode;
+            sheet.Cell(currentRow, 3).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+            sheet.Cell(currentRow, 4).Value = item.Unit;
+            sheet.Cell(currentRow, 4).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+            sheet.Cell(currentRow, 5).Value = item.CabinetCode;
+            sheet.Cell(currentRow, 5).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+            sheet.Cell(currentRow, 6).Value = item.DocumentQuantity;
+            sheet.Cell(currentRow, 6).Style.NumberFormat.Format = "#,##0";
+            sheet.Cell(currentRow, 7).Value = item.Quantity;
+            sheet.Cell(currentRow, 7).Style.NumberFormat.Format = "#,##0";
+            sheet.Cell(currentRow, 8).Value = item.UnitPrice;
+            sheet.Cell(currentRow, 8).Style.NumberFormat.Format = "#,##0";
+            sheet.Cell(currentRow, 9).Value = item.SubTotal;
+            sheet.Cell(currentRow, 9).Style.NumberFormat.Format = "#,##0";
+            totalDocQty += item.DocumentQuantity;
+            totalQty += item.Quantity;
+            currentRow++;
+        }
+
+        sheet.Cell(currentRow, 2).Value = "Cộng";
+        sheet.Cell(currentRow, 2).Style.Font.Bold = true;
+        sheet.Cell(currentRow, 2).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+        sheet.Cell(currentRow, 9).Value = receipt.TotalAmount;
+        sheet.Cell(currentRow, 9).Style.Font.Bold = true;
+        sheet.Cell(currentRow, 9).Style.NumberFormat.Format = "#,##0";
+
+        var tableRange = sheet.Range(h1, 1, currentRow, 9);
+        tableRange.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
+        tableRange.Style.Border.OutsideBorderColor = XLColor.Black;
+        tableRange.Style.Border.InsideBorder = XLBorderStyleValues.Thin;
+        tableRange.Style.Border.InsideBorderColor = XLColor.Black;
+
+        currentRow += 2;
+        sheet.Range(currentRow, 1, currentRow, 9).Merge().Value =
+            $"- Tổng số tiền (Viết bằng chữ): {receipt.TotalAmountInWords}";
+
+        sheet.Column(1).Width = 6;
+        sheet.Column(2).Width = 34;
+        sheet.Column(3).Width = 14;
+        sheet.Column(4).Width = 11;
+        sheet.Column(5).Width = 13;
+        sheet.Column(6).Width = 13;
+        sheet.Column(7).Width = 12;
+        sheet.Column(8).Width = 14;
+        sheet.Column(9).Width = 16;
+
+        var allUnits = receipt.Items
+            .SelectMany(l => l.Units.Select(u => new { l.ComponentCode, l.ComponentName, l.CabinetCode, u.ItemCode, u.SerialNumber, u.HardwareVersion, u.WarrantyExpiresAt }))
+            .ToList();
+        if (allUnits.Count > 0)
+        {
+            var unitSheet = workbook.Worksheets.Add("ChiTietMaThietBi");
+            var unitHeaders = new[] { "Mã linh kiện", "Tên linh kiện", "Tủ", "Mã cá thể", "Serial", "Phiên bản", "Hạn bảo hành" };
+            WriteHeader(unitSheet, unitHeaders);
+            for (var i = 0; i < allUnits.Count; i++)
+            {
+                var u = allUnits[i];
+                var r = i + 2;
+                unitSheet.Cell(r, 1).Value = u.ComponentCode;
+                unitSheet.Cell(r, 2).Value = u.ComponentName;
+                unitSheet.Cell(r, 3).Value = u.CabinetCode;
+                unitSheet.Cell(r, 4).Value = u.ItemCode;
+                unitSheet.Cell(r, 5).Value = u.SerialNumber ?? "";
+                unitSheet.Cell(r, 6).Value = u.HardwareVersion ?? "";
+                unitSheet.Cell(r, 7).Value = u.WarrantyExpiresAt?.ToString("dd/MM/yyyy") ?? "";
+            }
+            FinalizeSheet(unitSheet, unitHeaders.Length);
+        }
+
+        return ToResponse(workbook, $"PhieuNhapKho_{receipt.ReceiptCode}.xlsx");
+    }
+
+    private static void WriteHeader(IXLWorksheet sheet, string[] headers, int headerRow = 1)
+    {
+        for (var i = 0; i < headers.Length; i++)
+        {
+            var cell = sheet.Cell(headerRow, i + 1);
+            cell.Value = headers[i];
+            cell.Style.Font.Bold = true;
+            cell.Style.Fill.BackgroundColor = XLColor.LightGray;
+        }
+    }
+
+    private static void FinalizeSheet(IXLWorksheet sheet, int columnCount)
+    {
+        for (var col = 1; col <= columnCount; col++)
+            sheet.Column(col).AdjustToContents();
+    }
+
+    private static ExportFileResponse ToResponse(XLWorkbook workbook, string fileName)
+    {
+        using var stream = new MemoryStream();
+        workbook.SaveAs(stream);
+        return new ExportFileResponse
+        {
+            Content = stream.ToArray(),
+            FileName = fileName,
+            ContentType = ExcelContentType,
+        };
+    }
+}

@@ -8,6 +8,7 @@ using SmartLab.BLL.DTOs.Borrowing;
 using SmartLab.BLL.DTOs.IssueReports;
 using SmartLab.BLL.External.CurrentUser;
 using SmartLab.BLL.External.Storage;
+using SmartLab.BLL.Interfaces.AuditLogs;
 using SmartLab.BLL.Interfaces.Borrowing;
 using SmartLab.BLL.Interfaces.IssueReports;
 using SmartLab.BLL.Mappings.IssueReports;
@@ -34,6 +35,7 @@ public class IssueReportService : IIssueReportService
     private readonly ICurrentUserService _currentUser;
     private readonly IFileStorage _fileStorage;
     private readonly IBorrowRequestService _borrowRequests;
+    private readonly IAuditLogger _auditLogger;
     private readonly ILogger<IssueReportService> _logger;
 
     public IssueReportService(
@@ -41,12 +43,14 @@ public class IssueReportService : IIssueReportService
         ICurrentUserService currentUser,
         IFileStorage fileStorage,
         IBorrowRequestService borrowRequests,
+        IAuditLogger auditLogger,
         ILogger<IssueReportService> logger)
     {
         _uow = uow;
         _currentUser = currentUser;
         _fileStorage = fileStorage;
         _borrowRequests = borrowRequests;
+        _auditLogger = auditLogger;
         _logger = logger;
     }
 
@@ -108,7 +112,7 @@ public class IssueReportService : IIssueReportService
         var item = await FindItemAsync(request.ComponentItemId, request.ItemCode, ct);
         var activeBorrowItem = await EnsureCanReportAsync(item, userId, ct);
         if (request.Replace && activeBorrowItem is null)
-            throw new BadRequestException("Chỉ đổi con khác khi thiết bị đang được mượn");
+            throw new BadRequestException("Chỉ đổi thiết bị khác khi thiết bị đang được mượn");
 
         var image = await UploadImageAsync(request, ct);
         Guid reportId;
@@ -283,6 +287,12 @@ public class IssueReportService : IIssueReportService
                     ct);
             }
 
+            var issueAction = result == IssueReportStatuses.Confirmed
+                ? AuditActions.ConfirmIssueReport
+                : AuditActions.RejectIssueReport;
+            await _auditLogger.AddAsync(issueAction, nameof(IssueReport), issueReportId.ToString(),
+                newValue: new { report.IssueType, Result = result, Note = request.Note?.Trim() }, ct: ct);
+
             await _uow.SaveChangesAsync(ct);
             await transaction.CommitAsync(ct);
         }
@@ -382,7 +392,19 @@ public class IssueReportService : IIssueReportService
         if (report is null)
             throw new ForbiddenException("Bạn không được xem báo cáo sự cố ngoài phạm vi của mình");
 
-        return IssueReportMappings.ToDetailResponse(report);
+        var response = IssueReportMappings.ToDetailResponse(report);
+        if (response.Item is not null && !(response.Item.EstimatedValue > 0))
+        {
+            response.Item.EstimatedValue = await _uow.Repository<StockReceiptItem>().QueryNoTracking()
+                .Where(i => i.ComponentId == response.Item.ComponentId
+                            && i.Receipt.Status == StockReceiptStatuses.Completed
+                            && i.UnitPrice > 0)
+                .OrderByDescending(i => i.Receipt.ReceivedAt)
+                .Select(i => (decimal?)i.UnitPrice)
+                .FirstOrDefaultAsync(ct);
+        }
+
+        return response;
     }
 
     private Guid GetCurrentUserId()
@@ -432,11 +454,22 @@ public class IssueReportService : IIssueReportService
     {
         if (!item.Component.TrackingType.Equals(TrackingReusable, StringComparison.OrdinalIgnoreCase) &&
             !item.Component.TrackingType.Equals(TrackingHighValue, StringComparison.OrdinalIgnoreCase))
-            throw new BadRequestException("Chỉ thiết bị REUSABLE hoặc HIGH_VALUE mới được báo sự cố");
+            throw new BadRequestException("Chỉ thiết bị Tái sử dụng hoặc Giá trị cao mới được báo sự cố");
 
         if (item.Status is not (ComponentItemAvailable or ComponentItemBorrowed))
-            throw new BadRequestException($"Thiết bị đang ở trạng thái {item.Status}, không ghi nhận sự cố được");
+            throw new BadRequestException($"Thiết bị đang ở trạng thái {ItemStatusLabel(item.Status)}, không ghi nhận sự cố được");
     }
+
+    private static string ItemStatusLabel(string status) => status switch
+    {
+        "Available" => "đang trong tủ",
+        "Borrowed" => "đang được mượn",
+        "Damaged" or "Broken" => "đang hư hỏng",
+        "Lost" => "đã báo mất",
+        "Retired" => "đã thanh lý",
+        "Maintenance" => "đang bảo trì",
+        _ => status,
+    };
 
     private async Task<BorrowItem?> ResolveActiveBorrowItemAsync(ComponentItem item, CancellationToken ct)
     {
@@ -465,7 +498,7 @@ public class IssueReportService : IIssueReportService
         {
             1 => matches[0],
             0 => throw new ConflictException(
-                "Linh kiện đang Borrowed nhưng không tìm thấy dòng mượn đang hoạt động"),
+                "Linh kiện đang được mượn nhưng không tìm thấy dòng mượn đang hoạt động"),
             _ => throw new ConflictException(
                 "Linh kiện đang có nhiều dòng mượn hoạt động, không thể xác định báo cáo sự cố"),
         };
@@ -478,7 +511,7 @@ public class IssueReportService : IIssueReportService
         CancellationToken ct)
     {
         if (!_currentUser.HasPermission(PermissionCodes.IssueResolve))
-            throw new ForbiddenException("Bạn không có quyền ISSUE_RESOLVE");
+            throw new ForbiddenException("Bạn không có quyền xử lý sự cố");
 
         if (_currentUser.IsInRole(RoleNames.Admin))
             return;
@@ -507,7 +540,7 @@ public class IssueReportService : IIssueReportService
     private async Task EnsureCanResolveAsync(IssueReport report, Guid userId, CancellationToken ct)
     {
         if (!_currentUser.HasPermission(PermissionCodes.IssueResolve))
-            throw new ForbiddenException("Bạn không có quyền ISSUE_RESOLVE");
+            throw new ForbiddenException("Bạn không có quyền xử lý sự cố");
 
         if (_currentUser.IsInRole(RoleNames.Admin))
             return;
@@ -516,7 +549,7 @@ public class IssueReportService : IIssueReportService
             await IsAssignedToRoomAsync(report.ComponentItem.Cabinet.RoomId, userId, ct))
             return;
 
-        throw new ForbiddenException("Chỉ LabStaff phụ trách đúng lab hoặc Admin mới được xử lý sự cố");
+        throw new ForbiddenException("Chỉ nhân viên phòng lab phụ trách đúng lab hoặc quản trị viên mới được xử lý sự cố");
     }
 
     private void EnsureCanCancel(IssueReport report, Guid userId)
@@ -530,14 +563,14 @@ public class IssueReportService : IIssueReportService
     private static void EnsureOpenReport(IssueReport report)
     {
         if (report.Status != IssueReportStatuses.Open)
-            throw new ConflictException("Chỉ báo cáo đang ở trạng thái Open mới được xử lý");
+            throw new ConflictException("Chỉ báo cáo đang mở mới được xử lý");
     }
 
     private static void EnsureCanResolveDirectly(IssueReport report, string result)
     {
         if (result == IssueReportStatuses.Confirmed && report.BorrowItemId.HasValue)
             throw new ConflictException(
-                "Báo cáo gắn dòng mượn phải được xác nhận trong quy trình nhận trả của Borrowing");
+                "Báo cáo gắn dòng mượn phải được xác nhận trong quy trình nhận trả linh kiện");
     }
 
     private static void EnsureConsistentItemState(IssueReport report)
@@ -546,7 +579,7 @@ public class IssueReportService : IIssueReportService
         {
             if (report.ComponentItem.Status != ComponentItemAvailable)
                 throw new ConflictException(
-                    "Báo cáo tại tủ yêu cầu linh kiện còn Available nhưng trạng thái hiện tại đã thay đổi");
+                    "Báo cáo tại tủ yêu cầu linh kiện còn trong kho nhưng trạng thái hiện tại đã thay đổi");
 
             return;
         }
@@ -569,7 +602,7 @@ public class IssueReportService : IIssueReportService
             borrowItem.Status != BorrowItemIssued || borrowItem.ReturnedAt is not null ||
             borrowItem.BorrowRequest.Status is not (BorrowRequestBorrowing or BorrowRequestOverdue) ||
             borrowItem.BorrowRequest.ReturnedAt is not null)
-            throw new ConflictException("Dòng mượn liên kết không còn ở trạng thái hoạt động hoặc đã trả Good hợp lệ");
+            throw new ConflictException("Dòng mượn liên kết không còn ở trạng thái hoạt động hoặc đã trả bình thường hợp lệ");
     }
 
     private async Task<IssueReportDetailResponse> LoadDetailAsync(
@@ -580,7 +613,19 @@ public class IssueReportService : IIssueReportService
             .FirstOrDefaultAsync(candidate => candidate.IssueReportId == issueReportId, ct)
             ?? throw new NotFoundException("Không tìm thấy báo cáo sự cố");
 
-        return IssueReportMappings.ToDetailResponse(report);
+        var response = IssueReportMappings.ToDetailResponse(report);
+        if (response.Item is not null && !(response.Item.EstimatedValue > 0))
+        {
+            response.Item.EstimatedValue = await _uow.Repository<StockReceiptItem>().QueryNoTracking()
+                .Where(i => i.ComponentId == response.Item.ComponentId
+                            && i.Receipt.Status == StockReceiptStatuses.Completed
+                            && i.UnitPrice > 0)
+                .OrderByDescending(i => i.Receipt.ReceivedAt)
+                .Select(i => (decimal?)i.UnitPrice)
+                .FirstOrDefaultAsync(ct);
+        }
+
+        return response;
     }
 
     private IQueryable<IssueReport> DetailQuery()
@@ -589,6 +634,8 @@ public class IssueReportService : IIssueReportService
             .Include(report => report.ResolvedByNavigation)
             .Include(report => report.ComponentItem)
                 .ThenInclude(item => item.Component)
+            .Include(report => report.ComponentItem)
+                .ThenInclude(item => item.ReceiptItem)
             .Include(report => report.ComponentItem)
                 .ThenInclude(item => item.Cabinet)
                     .ThenInclude(cabinet => cabinet.Room)
@@ -599,6 +646,8 @@ public class IssueReportService : IIssueReportService
             .Include(report => report.BorrowItem)
                 .ThenInclude(borrowItem => borrowItem!.BorrowRequest)
                     .ThenInclude(request => request.Class)
+                        .ThenInclude(@class => @class!.Instructor)
+                            .ThenInclude(instructor => instructor!.User)
             .Include(report => report.BorrowItem)
                 .ThenInclude(borrowItem => borrowItem!.BorrowRequest)
                     .ThenInclude(request => request.Room)
@@ -609,6 +658,8 @@ public class IssueReportService : IIssueReportService
             .Include(report => report.ReportedByNavigation)
             .Include(report => report.ComponentItem)
                 .ThenInclude(item => item.Component)
+            .Include(report => report.ComponentItem)
+                .ThenInclude(item => item.ReceiptItem)
             .Include(report => report.ComponentItem)
                 .ThenInclude(item => item.Cabinet)
                     .ThenInclude(cabinet => cabinet.Room)
@@ -685,8 +736,8 @@ public class IssueReportService : IIssueReportService
 
         if (!string.IsNullOrWhiteSpace(query.ItemCode))
         {
-            var itemCode = query.ItemCode.Trim();
-            reports = reports.Where(report => report.ComponentItem.ItemCode == itemCode);
+            var itemCode = query.ItemCode.Trim().ToLower();
+            reports = reports.Where(report => report.ComponentItem.ItemCode.ToLower().Contains(itemCode));
         }
 
         if (query.ReportedBy.HasValue)

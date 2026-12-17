@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using SmartLab.BLL.Constants;
@@ -40,7 +40,7 @@ public class BorrowNotifier : IBorrowNotifier
             $"<p>Nhân viên lab <b>{Encode(info.RoomCode)} - {Encode(info.RoomName)}</b> đang kiểm tra linh kiện. " +
             "Hệ thống sẽ gửi mail tiếp khi đủ đồ để bạn đến nhận.</p>";
 
-        await SendAsync(info, $"SmartLab - Đơn {info.RequestCode} đã được duyệt", body);
+        await SendAsync(info, $"SmartLab - Đơn {info.RequestCode} đã được duyệt", body, sendEmail: false);
     }
 
     public async Task RejectedAsync(Guid borrowRequestId, CancellationToken ct = default)
@@ -66,12 +66,17 @@ public class BorrowNotifier : IBorrowNotifier
 
         var body =
             Greeting(info) +
-            $"<p>Đơn mượn <b>{Encode(info.RequestCode)}</b>{ProjectText(info)} đã đủ linh kiện.</p>" +
-            $"<p>Mời bạn đến <b>{Encode(info.RoomCode)} - {Encode(info.RoomName)}</b> nhận đồ" +
-            $"{BorrowDateText(info)}. Nhớ mang theo <b>thẻ sinh viên</b>: nhân viên sẽ chụp ảnh linh kiện kèm thẻ khi giao.</p>" +
+            $"<p>Lab <b>{Encode(info.RoomCode)} - {Encode(info.RoomName)}</b> đã nhận đơn mượn <b>{Encode(info.RequestCode)}</b>{ProjectText(info)} " +
+            $"và hẹn bạn đến nhận đồ{BorrowDateText(info)}.</p>" +
+            "<p>Nhớ mang theo <b>thẻ sinh viên</b>: nhân viên sẽ chụp ảnh linh kiện kèm thẻ khi giao. " +
+            "Hôm trước ngày hẹn hệ thống sẽ nhắc lại.</p>" +
             $"<p>Hạn trả: <b>{ToVietnamDate(info.DueDate)}</b>.</p>";
 
-        await SendAsync(info, $"SmartLab - Đơn {info.RequestCode} đã sẵn sàng, mời đến nhận", body);
+        var subject = $"SmartLab - Lab đã nhận đơn {info.RequestCode}, hẹn bạn đến nhận";
+        if (info.BorrowDate != null)
+            subject = $"SmartLab - Lab hẹn bạn nhận đồ đơn {info.RequestCode} ngày {DateText(info.BorrowDate)}";
+
+        await SendAsync(info, subject, body);
     }
 
     public async Task PickupDateChangedAsync(Guid borrowRequestId, CancellationToken ct = default)
@@ -105,22 +110,24 @@ public class BorrowNotifier : IBorrowNotifier
     public async Task SubmittedAsync(Guid borrowRequestId, CancellationToken ct = default)
     {
         var info = await _uow.Repository<BorrowRequest>().QueryNoTracking()
-            .Where(r => r.BorrowRequestId == borrowRequestId)
+            .Where(r => r.BorrowRequestId == borrowRequestId
+                        && r.Status == BorrowRequestStatuses.Pending
+                        && r.Class != null && r.Class.Instructor != null)
             .Select(r => new
             {
                 r.RequestCode,
                 RequesterName = r.Requester.FullName,
                 StudentCode = r.Requester.StudentProfile != null ? r.Requester.StudentProfile.StudentCode : null,
                 ProjectTitle = r.Project != null ? r.Project.Title : null,
-                ClassCode = r.Class != null ? r.Class.ClassCode : null,
+                ClassCode = r.Class!.ClassCode,
                 r.DueDate,
-                Approvers = r.BorrowApprovals
-                    .Where(a => a.Status == BorrowApprovalStatuses.Pending)
-                    .Select(a => new { a.ApproverId, a.Approver.Email, a.Approver.FullName, a.Approver.IsActive })
-                    .ToList(),
+                LecturerUserId = r.Class.Instructor!.UserId,
+                LecturerEmail = r.Class.Instructor.User.Email,
+                LecturerName = r.Class.Instructor.User.FullName,
+                LecturerActive = r.Class.Instructor.User.IsActive,
             })
             .FirstOrDefaultAsync(ct);
-        if (info == null)
+        if (info == null || !info.LecturerActive)
             return;
 
         var lines = await LoadLinesAsync(borrowRequestId, ct);
@@ -128,27 +135,22 @@ public class BorrowNotifier : IBorrowNotifier
         var requester = $"<b>{Encode(info.RequesterName)}</b>";
         if (info.StudentCode != null)
             requester += $" ({Encode(info.StudentCode)})";
-        var classText = string.Empty;
-        if (info.ClassCode != null)
-            classText = $" lớp <b>{Encode(info.ClassCode)}</b>";
+        var classText = $" lớp <b>{Encode(info.ClassCode)}</b>";
         var projectText = string.Empty;
         if (info.ProjectTitle != null)
             projectText = $"<p>Project: <i>{Encode(info.ProjectTitle)}</i></p>";
 
-        foreach (var approver in info.Approvers.Where(a => a.IsActive))
-        {
-            var body =
-                $"<p>Xin chào <b>{Encode(approver.FullName)}</b>,</p>" +
-                $"<p>Sinh viên {requester}{classText} vừa gửi đơn mượn <b>{Encode(info.RequestCode)}</b> cần thầy/cô duyệt.</p>" +
-                projectText +
-                $"<p>Hạn trả: <b>{ToVietnamDate(info.DueDate)}</b></p>" +
-                ItemsTable(lines, false) +
-                "<p>Thầy/cô vào SmartLab, mục <b>Project chờ duyệt</b> để duyệt hoặc từ chối.</p>";
+        var body =
+            $"<p>Xin chào <b>{Encode(info.LecturerName)}</b>,</p>" +
+            $"<p>Sinh viên {requester}{classText} vừa gửi đơn mượn <b>{Encode(info.RequestCode)}</b> cần thầy/cô duyệt.</p>" +
+            projectText +
+            $"<p>Hạn trả: <b>{ToVietnamDate(info.DueDate)}</b></p>" +
+            ItemsTable(lines, false) +
+            "<p>Thầy/cô vào SmartLab, mục <b>Project chờ duyệt</b> để duyệt hoặc từ chối.</p>";
 
-            await SendToAsync(approver.ApproverId, approver.Email, info.RequestCode,
-                $"SmartLab - Đơn {info.RequestCode} chờ thầy/cô duyệt", body,
-                NotificationRefTypes.BorrowApproval, borrowRequestId);
-        }
+        await SendToAsync(info.LecturerUserId, info.LecturerEmail, info.RequestCode,
+            $"SmartLab - Đơn {info.RequestCode} chờ thầy/cô duyệt", body,
+            NotificationRefTypes.BorrowApproval, borrowRequestId);
     }
 
     public async Task IssuedAsync(Guid borrowRequestId, CancellationToken ct = default)
@@ -168,7 +170,7 @@ public class BorrowNotifier : IBorrowNotifier
             $"<p>Hạn trả: <b>{ToVietnamDate(info.DueDate)}</b>, trả tại {Encode(info.RoomCode)}. " +
             "Vật tư tiêu hao dùng không hết thì mang trả lại. Mail này là biên nhận, bạn hãy giữ lại.</p>";
 
-        await SendAsync(info, $"SmartLab - Biên nhận mượn đồ đơn {info.RequestCode}", body);
+        await SendAsync(info, $"SmartLab - Biên nhận mượn đồ đơn {info.RequestCode}", body, sendEmail: false);
     }
 
     public async Task ReturnedAsync(
@@ -286,7 +288,7 @@ public class BorrowNotifier : IBorrowNotifier
             $"<p>Hạn trả vẫn là <b>{ToVietnamDate(info.DueDate)}</b>, trả tại {Encode(info.RoomCode)}. " +
             "Mail này là biên nhận, bạn hãy giữ lại.</p>";
 
-        await SendAsync(info, $"SmartLab - Biên nhận món thay thế đơn {info.RequestCode}", body);
+        await SendAsync(info, $"SmartLab - Biên nhận món thay thế đơn {info.RequestCode}", body, sendEmail: false);
     }
 
     public async Task ReplacementCancelledAsync(
@@ -302,7 +304,7 @@ public class BorrowNotifier : IBorrowNotifier
             "đã bị nhân viên lab hủy, bạn sẽ không nhận được con thay thế này.</p>" +
             $"<p>Lý do: {Encode(reason)}</p>";
 
-        await SendAsync(info, $"SmartLab - Món thay thế của đơn {info.RequestCode} đã bị hủy", body);
+        await SendAsync(info, $"SmartLab - Món thay thế của đơn {info.RequestCode} đã bị hủy", body, sendEmail: false);
     }
 
     public async Task DueSoonAsync(Guid borrowRequestId, CancellationToken ct = default)
@@ -315,14 +317,44 @@ public class BorrowNotifier : IBorrowNotifier
         if (stillOut.Count == 0)
             return;
 
+        var needsSlip = await LinesWithoutOpenSlip(borrowRequestId).AnyAsync(ct);
+        var actionNote = needsSlip
+            ? $"<p>Nếu chưa tạo phiếu trả, hãy vào SmartLab mở đơn và bấm <b>Trả linh kiện</b> ngay để <b>{Encode(info.RoomCode)} - {Encode(info.RoomName)}</b> kịp duyệt và nhận đồ đúng hạn.</p>"
+            : $"<p>Hãy mang trả tại <b>{Encode(info.RoomCode)} - {Encode(info.RoomName)}</b> đúng hạn.</p>";
+
         var body =
             Greeting(info) +
             $"<p>Đơn mượn <b>{Encode(info.RequestCode)}</b>{ProjectText(info)} đến hạn trả vào <b>ngày mai " +
             $"{ToVietnamDate(info.DueDate)}</b>. Các linh kiện còn chưa trả:</p>" +
             ItemsTable(stillOut, true) +
-            $"<p>Hãy mang trả tại <b>{Encode(info.RoomCode)} - {Encode(info.RoomName)}</b> đúng hạn.</p>";
+            actionNote;
 
         await SendAsync(info, $"SmartLab - Đơn {info.RequestCode} sắp đến hạn trả", body);
+    }
+
+    public async Task DueTodayAsync(Guid borrowRequestId, CancellationToken ct = default)
+    {
+        var info = await LoadAsync(borrowRequestId, ct);
+        if (info == null)
+            return;
+
+        var stillOut = (await LoadLinesAsync(borrowRequestId, ct)).Where(l => l.Status == BorrowItemStatuses.Issued).ToList();
+        if (stillOut.Count == 0)
+            return;
+
+        var needsSlip = await LinesWithoutOpenSlip(borrowRequestId).AnyAsync(ct);
+        var actionNote = needsSlip
+            ? $"<p>Một số linh kiện chưa có phiếu trả. Hãy vào SmartLab tạo phiếu trả ngay hôm nay và liên hệ <b>{Encode(info.RoomCode)} - {Encode(info.RoomName)}</b> để tránh bị tính quá hạn từ ngày mai.</p>"
+            : $"<p>Hãy mang trả ngay trong hôm nay tại <b>{Encode(info.RoomCode)} - {Encode(info.RoomName)}</b> để tránh bị tính quá hạn.</p>";
+
+        var body =
+            Greeting(info) +
+            $"<p>Đơn mượn <b>{Encode(info.RequestCode)}</b>{ProjectText(info)} <b>đến hạn trả hôm nay " +
+            $"{ToVietnamDate(info.DueDate)}</b>. Các linh kiện còn chưa trả:</p>" +
+            ItemsTable(stillOut, true) +
+            actionNote;
+
+        await SendAsync(info, $"SmartLab - Đơn {info.RequestCode} đến hạn trả hôm nay", body);
     }
 
     public async Task OverdueAsync(Guid borrowRequestId, int daysOverdue, CancellationToken ct = default)
@@ -343,6 +375,78 @@ public class BorrowNotifier : IBorrowNotifier
             $"<p>Hãy mang trả sớm tại <b>{Encode(info.RoomCode)} - {Encode(info.RoomName)}</b>.</p>";
 
         await SendAsync(info, $"SmartLab - Đơn {info.RequestCode} đã quá hạn trả {daysOverdue} ngày", body);
+    }
+
+    public async Task OverdueStaffAlertAsync(Guid borrowRequestId, int daysOverdue, CancellationToken ct = default)
+    {
+        var info = await LoadOverdueEscalationInfoAsync(borrowRequestId, ct);
+        if (info == null)
+            return;
+
+        var stillOut = (await LoadLinesAsync(borrowRequestId, ct)).Where(l => l.Status == BorrowItemStatuses.Issued).ToList();
+        if (stillOut.Count == 0)
+            return;
+
+        var contact = BuildContactText(info.RequesterEmail, info.RequesterPhone);
+        var subject = $"SmartLab - Cần liên hệ sinh viên: đơn {info.RequestCode} quá hạn {daysOverdue} ngày";
+        var body =
+            $"<p>Đơn mượn <b>{Encode(info.RequestCode)}</b> tại <b>{Encode(info.RoomCode)} - {Encode(info.RoomName)}</b> " +
+            $"đã <b>quá hạn trả {daysOverdue} ngày</b> (hạn trả {ToVietnamDate(info.DueDate)}).</p>" +
+            $"<p>Người mượn: {RequesterText(info.RequesterName, info.StudentCode)}{contact}.</p>" +
+            "<p>Linh kiện chưa trả:</p>" +
+            ItemsTable(stillOut, true) +
+            "<p>Vui lòng liên hệ sinh viên để xác minh (quên trả hay làm mất) và xử lý đơn trên hệ thống.</p>";
+
+        var staff = await _uow.Repository<LabRoomStaff>().QueryNoTracking()
+            .Where(s => s.RoomId == info.RoomId && s.User.IsActive)
+            .Select(s => new { s.UserId, s.User.Email })
+            .ToListAsync(CancellationToken.None);
+
+        foreach (var member in staff)
+            await SendDirectAsync(member.UserId, member.Email, info.RequestCode, subject, body, NotificationRefTypes.BorrowRequest, borrowRequestId);
+    }
+
+    public async Task OverdueLecturerAlertAsync(Guid borrowRequestId, int daysOverdue, CancellationToken ct = default)
+    {
+        var info = await LoadOverdueEscalationInfoAsync(borrowRequestId, ct);
+        if (info == null || info.LecturerUserId == null || !info.LecturerActive || string.IsNullOrWhiteSpace(info.LecturerEmail))
+            return;
+
+        var stillOut = (await LoadLinesAsync(borrowRequestId, ct)).Where(l => l.Status == BorrowItemStatuses.Issued).ToList();
+        if (stillOut.Count == 0)
+            return;
+
+        var contact = BuildContactText(info.RequesterEmail, info.RequesterPhone);
+        var classText = string.Empty;
+        if (info.ClassCode != null)
+            classText = $" lớp <b>{Encode(info.ClassCode)}</b>";
+        var subject = $"SmartLab - Đơn {info.RequestCode} quá hạn {daysOverdue} ngày chưa thu hồi";
+        var body =
+            $"<p>Xin chào <b>{Encode(info.LecturerName ?? string.Empty)}</b>,</p>" +
+            $"<p>Đơn mượn <b>{Encode(info.RequestCode)}</b>{classText} do {RequesterText(info.RequesterName, info.StudentCode)}{contact} " +
+            $"đứng mượn đã <b>quá hạn {daysOverdue} ngày</b> (hạn trả {ToVietnamDate(info.DueDate)}) nhưng chưa hoàn tất trả.</p>" +
+            "<p>Linh kiện chưa trả:</p>" +
+            ItemsTable(stillOut, true) +
+            "<p>Thầy/cô vui lòng nhắc nhở sinh viên/nhóm phối hợp với phòng lab để giải quyết.</p>";
+
+        await SendDirectAsync(
+            info.LecturerUserId.Value, info.LecturerEmail, info.RequestCode, subject, body,
+            NotificationRefTypes.BorrowRequest, borrowRequestId);
+    }
+
+    public async Task ClosedAsLostAsync(Guid borrowRequestId, string reason, CancellationToken ct = default)
+    {
+        var info = await LoadAsync(borrowRequestId, ct);
+        if (info == null)
+            return;
+
+        var body =
+            Greeting(info) +
+            $"<p>Đơn mượn <b>{Encode(info.RequestCode)}</b>{ProjectText(info)} đã được phòng lab " +
+            $"<b>{Encode(info.RoomCode)} - {Encode(info.RoomName)}</b> chốt hoàn tất theo diện <b>báo mất / không thu hồi được</b>.</p>" +
+            $"<p>Ghi chú: {Encode(reason)}</p>";
+
+        await SendAsync(info, $"SmartLab - Đơn {info.RequestCode} đã được chốt báo mất", body);
     }
 
     public async Task CancelledByStaffAsync(Guid borrowRequestId, CancellationToken ct = default)
@@ -413,26 +517,17 @@ public class BorrowNotifier : IBorrowNotifier
                     .ToList()))
             .FirstOrDefaultAsync(ct);
 
-    private async Task SendToStaffAsync(StaffMailInfo info, Guid roomId, Guid? skipUserId, string subject, string body)
+    private async Task SendToStaffAsync(
+        StaffMailInfo info, Guid roomId, Guid? skipUserId, string subject, string body, Guid? returnSlipId = null)
     {
-        var staff = await _uow.Repository<LabRoomStaff>().QueryNoTracking()
+        var (refType, refId) = RefOf(info.BorrowRequestId, returnSlipId);
+        var staffIds = await _uow.Repository<LabRoomStaff>().QueryNoTracking()
             .Where(s => s.RoomId == roomId && s.User.IsActive && s.UserId != skipUserId)
-            .Select(s => new { s.UserId, s.User.Email })
+            .Select(s => s.UserId)
             .ToListAsync(CancellationToken.None);
 
-        foreach (var member in staff)
-        {
-            await _notifications.SendAsync(member.UserId, subject, NotificationRefTypes.BorrowRequest, info.BorrowRequestId);
-
-            try
-            {
-                await _email.SendAsync(member.Email, subject, body, CancellationToken.None);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Could not email staff {Email} about borrow request {Code}", member.Email, info.RequestCode);
-            }
-        }
+        foreach (var userId in staffIds)
+            await _notifications.SendAsync(userId, subject, refType, refId);
     }
 
     private static string RequesterText(StaffMailInfo info)
@@ -456,84 +551,6 @@ public class BorrowNotifier : IBorrowNotifier
                "<tr><th>Mã</th><th>Linh kiện</th><th>Số lượng</th></tr>" + rows + "</table>";
     }
 
-    public async Task ExtensionRequestedAsync(Guid extensionId, CancellationToken ct = default)
-    {
-        var info = await _uow.Repository<BorrowExtension>().QueryNoTracking()
-            .Where(e => e.ExtensionId == extensionId
-                        && e.BorrowRequest.Class != null && e.BorrowRequest.Class.Instructor != null)
-            .Select(e => new
-            {
-                e.BorrowRequest.RequestCode,
-                RequesterName = e.BorrowRequest.Requester.FullName,
-                ClassCode = e.BorrowRequest.Class!.ClassCode,
-                ProjectTitle = e.BorrowRequest.Project != null ? e.BorrowRequest.Project.Title : null,
-                LecturerUserId = e.BorrowRequest.Class.Instructor!.UserId,
-                LecturerEmail = e.BorrowRequest.Class.Instructor.User.Email,
-                LecturerName = e.BorrowRequest.Class.Instructor.User.FullName,
-                LecturerActive = e.BorrowRequest.Class.Instructor.User.IsActive,
-                e.OldDueDate,
-                e.NewDueDate,
-                e.Reason,
-            })
-            .FirstOrDefaultAsync(ct);
-        if (info == null || !info.LecturerActive)
-            return;
-
-        var projectText = string.Empty;
-        if (info.ProjectTitle != null)
-            projectText = $"<p>Project: <i>{Encode(info.ProjectTitle)}</i></p>";
-
-        var body =
-            $"<p>Xin chào <b>{Encode(info.LecturerName)}</b>,</p>" +
-            $"<p>Sinh viên <b>{Encode(info.RequesterName)}</b> lớp <b>{Encode(info.ClassCode)}</b> xin gia hạn đơn mượn " +
-            $"<b>{Encode(info.RequestCode)}</b> từ <b>{ToVietnamDate(info.OldDueDate)}</b> đến <b>{ToVietnamDate(info.NewDueDate)}</b>.</p>" +
-            projectText +
-            $"<p>Lý do: {Encode(info.Reason)}</p>" +
-            "<p>Thầy/cô vào SmartLab, mục <b>Yêu cầu gia hạn</b> để duyệt hoặc từ chối.</p>";
-
-        await SendToAsync(info.LecturerUserId, info.LecturerEmail, info.RequestCode,
-            $"SmartLab - Đơn {info.RequestCode} xin gia hạn", body, NotificationRefTypes.BorrowExtension, extensionId);
-    }
-
-    public async Task ExtensionReviewedAsync(Guid extensionId, CancellationToken ct = default)
-    {
-        var extension = await _uow.Repository<BorrowExtension>().QueryNoTracking()
-            .Where(e => e.ExtensionId == extensionId)
-            .Select(e => new { e.BorrowRequestId, e.Status, e.OldDueDate, e.NewDueDate, e.ReviewComment })
-            .FirstOrDefaultAsync(ct);
-        if (extension == null)
-            return;
-
-        var info = await LoadAsync(extension.BorrowRequestId, ct);
-        if (info == null)
-            return;
-
-        string subject;
-        string body;
-        if (extension.Status == BorrowExtensionStatuses.Approved)
-        {
-            subject = $"SmartLab - Đơn {info.RequestCode} đã được gia hạn";
-            body =
-                Greeting(info) +
-                $"<p>Yêu cầu gia hạn đơn mượn <b>{Encode(info.RequestCode)}</b>{ProjectText(info)} đã được duyệt.</p>" +
-                $"<p>Hạn trả mới: <b>{ToVietnamDate(extension.NewDueDate)}</b> (hạn cũ {ToVietnamDate(extension.OldDueDate)}).</p>";
-            if (!string.IsNullOrWhiteSpace(extension.ReviewComment))
-                body += $"<p>Ghi chú của giảng viên: {Encode(extension.ReviewComment)}</p>";
-        }
-        else
-        {
-            subject = $"SmartLab - Yêu cầu gia hạn đơn {info.RequestCode} bị từ chối";
-            body =
-                Greeting(info) +
-                $"<p>Yêu cầu gia hạn đơn mượn <b>{Encode(info.RequestCode)}</b>{ProjectText(info)} đã bị từ chối.</p>";
-            if (!string.IsNullOrWhiteSpace(extension.ReviewComment))
-                body += $"<p>Lý do: {Encode(extension.ReviewComment)}</p>";
-            body += $"<p>Hạn trả vẫn là <b>{ToVietnamDate(info.DueDate)}</b>, hãy mang trả tại {Encode(info.RoomCode)} đúng hạn.</p>";
-        }
-
-        await SendAsync(info, subject, body);
-    }
-
     public async Task ReturnSlipCreatedAsync(Guid returnSlipId, CancellationToken ct = default)
     {
         var slip = await LoadSlipAsync(returnSlipId, ct);
@@ -552,7 +569,7 @@ public class BorrowNotifier : IBorrowNotifier
             body += $"<p>Ghi chú: {Encode(slip.Note)}</p>";
         body += "<p>Hãy vào SmartLab để duyệt và chọn ngày hẹn, hoặc từ chối.</p>";
 
-        await SendToStaffAsync(info, info.RoomId, null, $"SmartLab - Phiếu trả {slip.SlipCode} chờ lab duyệt", body);
+        await SendToStaffAsync(info, info.RoomId, null, $"SmartLab - Phiếu trả {slip.SlipCode} chờ lab duyệt", body, returnSlipId);
     }
 
     public async Task ReturnSlipReviewedAsync(Guid returnSlipId, CancellationToken ct = default)
@@ -591,7 +608,7 @@ public class BorrowNotifier : IBorrowNotifier
             body += $"<p>Hạn trả vẫn là <b>{ToVietnamDate(info.DueDate)}</b>, bạn hãy tạo phiếu trả khác.</p>";
         }
 
-        await SendAsync(info, subject, body);
+        await SendAsync(info, subject, body, returnSlipId);
     }
 
     public async Task ReturnSlipRescheduledAsync(Guid returnSlipId, CancellationToken ct = default)
@@ -613,7 +630,7 @@ public class BorrowNotifier : IBorrowNotifier
         if (!string.IsNullOrWhiteSpace(slip.ReviewComment))
             body += $"<p>Ghi chú của lab: {Encode(slip.ReviewComment)}</p>";
 
-        await SendAsync(info, $"SmartLab - Phiếu trả {slip.SlipCode} đổi ngày hẹn", body);
+        await SendAsync(info, $"SmartLab - Phiếu trả {slip.SlipCode} đổi ngày hẹn", body, returnSlipId);
     }
 
     public async Task ReturnSlipCancelledAsync(Guid returnSlipId, CancellationToken ct = default)
@@ -631,7 +648,7 @@ public class BorrowNotifier : IBorrowNotifier
         if (slip.AppointmentDate != null)
             body += $"<p>Ngày đã hẹn: {DateText(slip.AppointmentDate)}</p>";
 
-        await SendToStaffAsync(info, info.RoomId, null, $"SmartLab - Phiếu trả {slip.SlipCode} đã bị hủy", body);
+        await SendToStaffAsync(info, info.RoomId, null, $"SmartLab - Phiếu trả {slip.SlipCode} đã bị hủy", body, returnSlipId);
     }
 
     public async Task<bool> ReturnSlipNeededAsync(Guid borrowRequestId, int daysLeft, CancellationToken ct = default)
@@ -640,10 +657,7 @@ public class BorrowNotifier : IBorrowNotifier
         if (info == null)
             return false;
 
-        var lineIds = await _uow.Repository<BorrowItem>().QueryNoTracking()
-            .Where(i => i.BorrowRequestId == borrowRequestId
-                        && i.Status == BorrowItemStatuses.Issued
-                        && !i.BorrowReturnSlipItems.Any(s => ReturnSlipStatuses.Open.Contains(s.ReturnSlip.Status)))
+        var lineIds = await LinesWithoutOpenSlip(borrowRequestId)
             .Select(i => i.BorrowItemId)
             .ToListAsync(ct);
         if (lineIds.Count == 0)
@@ -661,6 +675,12 @@ public class BorrowNotifier : IBorrowNotifier
         await SendAsync(info, $"SmartLab - Đơn {info.RequestCode} còn {daysLeft} ngày, hãy tạo phiếu trả", body);
         return true;
     }
+
+    private IQueryable<BorrowItem> LinesWithoutOpenSlip(Guid borrowRequestId)
+        => _uow.Repository<BorrowItem>().QueryNoTracking()
+            .Where(i => i.BorrowRequestId == borrowRequestId
+                        && i.Status == BorrowItemStatuses.Issued
+                        && !i.BorrowReturnSlipItems.Any(s => ReturnSlipStatuses.Open.Contains(s.ReturnSlip.Status)));
 
     public async Task ReturnSlipTomorrowAsync(Guid returnSlipId, CancellationToken ct = default)
     {
@@ -680,7 +700,7 @@ public class BorrowNotifier : IBorrowNotifier
         if (!string.IsNullOrWhiteSpace(slip.ReviewComment))
             body += $"<p>Ghi chú của lab: {Encode(slip.ReviewComment)}</p>";
 
-        await SendAsync(info, $"SmartLab - Ngày mai mang đồ trả theo phiếu {slip.SlipCode}", body);
+        await SendAsync(info, $"SmartLab - Ngày mai mang đồ trả theo phiếu {slip.SlipCode}", body, returnSlipId);
     }
 
     private sealed record SlipLine(
@@ -841,9 +861,23 @@ public class BorrowNotifier : IBorrowNotifier
                 r.Project != null ? r.Project.Title : null, r.RejectReason, r.BorrowDate, r.DueDate))
             .FirstOrDefaultAsync(ct);
 
-    private async Task SendAsync(MailInfo info, string subject, string body)
+    /// <summary>A notice about a return slip opens that slip; any other opens the borrow request.</summary>
+    private static (string RefType, Guid RefId) RefOf(Guid borrowRequestId, Guid? returnSlipId)
     {
-        await _notifications.SendAsync(info.UserId, subject, NotificationRefTypes.BorrowRequest, info.BorrowRequestId);
+        if (returnSlipId != null)
+            return (NotificationRefTypes.ReturnSlip, returnSlipId.Value);
+
+        return (NotificationRefTypes.BorrowRequest, borrowRequestId);
+    }
+
+    private async Task SendAsync(
+        MailInfo info, string subject, string body, Guid? returnSlipId = null, bool sendEmail = true)
+    {
+        var (refType, refId) = RefOf(info.BorrowRequestId, returnSlipId);
+        await _notifications.SendAsync(info.UserId, subject, refType, refId);
+
+        if (!sendEmail)
+            return;
 
         try
         {
@@ -884,4 +918,74 @@ public class BorrowNotifier : IBorrowNotifier
     private static string ToVietnamDate(DateTime utc) => utc.Add(VietnamUtcOffset).ToString("dd/MM/yyyy");
 
     private static string Encode(string text) => WebUtility.HtmlEncode(text);
+
+    private sealed record OverdueEscalationInfo(
+        string RequestCode,
+        string RequesterName,
+        string? StudentCode,
+        string RequesterEmail,
+        string? RequesterPhone,
+        Guid RoomId,
+        string RoomCode,
+        string RoomName,
+        DateTime DueDate,
+        string? ClassCode,
+        Guid? LecturerUserId,
+        string? LecturerName,
+        string? LecturerEmail,
+        bool LecturerActive);
+
+    private Task<OverdueEscalationInfo?> LoadOverdueEscalationInfoAsync(Guid borrowRequestId, CancellationToken ct)
+        => _uow.Repository<BorrowRequest>().QueryNoTracking()
+            .Where(r => r.BorrowRequestId == borrowRequestId)
+            .Select(r => new OverdueEscalationInfo(
+                r.RequestCode,
+                r.Requester.FullName,
+                r.Requester.StudentProfile != null ? r.Requester.StudentProfile.StudentCode : null,
+                r.Requester.Email,
+                r.Requester.PhoneNumber,
+                r.RoomId,
+                r.Room.RoomCode,
+                r.Room.RoomName,
+                r.DueDate,
+                r.Class != null ? r.Class.ClassCode : null,
+                r.Class != null && r.Class.Instructor != null ? r.Class.Instructor.UserId : null,
+                r.Class != null && r.Class.Instructor != null ? r.Class.Instructor.User.FullName : null,
+                r.Class != null && r.Class.Instructor != null ? r.Class.Instructor.User.Email : null,
+                r.Class != null && r.Class.Instructor != null && r.Class.Instructor.User.IsActive))
+            .FirstOrDefaultAsync(ct);
+
+    private static string RequesterText(string fullName, string? studentCode)
+    {
+        if (studentCode == null)
+            return $"<b>{Encode(fullName)}</b>";
+
+        return $"<b>{Encode(fullName)}</b> ({Encode(studentCode)})";
+    }
+
+    private static string BuildContactText(string email, string? phone)
+    {
+        var parts = new List<string> { Encode(email) };
+        if (!string.IsNullOrWhiteSpace(phone))
+            parts.Add(Encode(phone));
+
+        return $" ({string.Join(" - ", parts)})";
+    }
+
+    private async Task SendDirectAsync(
+        Guid userId, string email, string requestCode, string subject, string body, string refType, Guid refId)
+    {
+        await _notifications.SendAsync(userId, subject, refType, refId);
+        if (string.IsNullOrWhiteSpace(email))
+            return;
+
+        try
+        {
+            await _email.SendAsync(email, subject, body, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Could not email {Email} about borrow request {Code}", email, requestCode);
+        }
+    }
 }

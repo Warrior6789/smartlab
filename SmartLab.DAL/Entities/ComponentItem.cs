@@ -45,5 +45,7 @@ public partial class ComponentItem
 
     public virtual StockReceiptItem? ReceiptItem { get; set; }
 
+    public virtual ICollection<StockDisposalItem> StockDisposalItems { get; set; } = new List<StockDisposalItem>();
+
     public virtual ICollection<InventoryAudit> Audits { get; set; } = new List<InventoryAudit>();
 }

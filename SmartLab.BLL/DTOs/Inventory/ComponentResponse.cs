@@ -24,6 +24,8 @@ public class ComponentResponse
     public string Unit { get; set; } = string.Empty;
     public int TotalQuantity { get; set; }
     public int AvailableQuantity { get; set; }
+    public int BorrowedQuantity { get; set; }
+    public int DamagedQuantity { get; set; }
 
     /// <summary>What can still be borrowed: AvailableQuantity minus what approved requests hold, as checked when sending one.</summary>
     public int BorrowableQuantity { get; set; }
@@ -34,7 +36,10 @@ public class ComponentResponse
     /// <summary>True when TotalQuantity is below MinStock: time to buy more.</summary>
     public bool IsLowStock => MinStock.HasValue && TotalQuantity < MinStock.Value;
 
-    /// <summary>Unit price on the newest non-cancelled stock receipt; null when the component was never received.</summary>
+    /// <summary>
+    /// Unit price on the newest completed stock receipt that was paid for: gifts and units found during a count (0₫) are skipped.
+    /// Null when the component was never bought.
+    /// </summary>
     public decimal? LatestUnitPrice { get; set; }
 
     /// <summary>When the component was added to the catalog.</summary>
@@ -42,4 +47,7 @@ public class ComponentResponse
 
     /// <summary>Last receipt entered for this component; only for users who manage stock receipts, null when never received.</summary>
     public ComponentLatestReceiptResponse? LatestReceipt { get; set; }
+
+    /// <summary>Codes of the labs that take in this component (lab_room_components); empty = no lab yet, cannot be received.</summary>
+    public IReadOnlyList<string> RoomCodes { get; set; } = Array.Empty<string>();
 }

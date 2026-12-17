@@ -11,9 +11,6 @@ public interface IReturnSlipService
 {
     Task<ReturnSlipDetailResponse> CreateAsync(Guid borrowRequestId, CreateReturnSlipRequest request, CancellationToken ct = default);
 
-    /// <summary>Slips of my own requests and my team's, newest first.</summary>
-    Task<PagedResult<ReturnSlipResponse>> GetMySlipsAsync(ReturnSlipQueryParams query, PageParams paging, CancellationToken ct = default);
-
     /// <summary>Staff: slips of the labs they are assigned to (Admin all), newest first.</summary>
     Task<PagedResult<ReturnSlipResponse>> GetSlipsAsync(ReturnSlipQueryParams query, PageParams paging, CancellationToken ct = default);
 

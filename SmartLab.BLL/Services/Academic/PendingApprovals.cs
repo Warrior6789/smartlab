@@ -5,26 +5,13 @@ using SmartLab.DAL.UnitOfWork;
 
 namespace SmartLab.BLL.Services.Academic;
 
-/// <summary>Borrow requests waiting for a lecturer follow the class to its new lecturer.</summary>
+/// <summary>Borrow requests waiting for a lecturer follow the class: whoever is its lecturer decides them.</summary>
 internal static class PendingApprovals
 {
-    /// <summary>
-    /// Hands the undecided lecturer steps of a class to its lecturer and returns the borrow requests that moved.
-    /// Decided steps keep who decided them. Must run inside the caller's transaction.
-    /// </summary>
-    public static async Task<List<Guid>> MoveToLecturerAsync(IUnitOfWork uow, Guid classId, Guid lecturerUserId, CancellationToken ct)
-    {
-        var waiting = uow.Repository<BorrowApproval>().Query()
-            .Where(a => a.Status == BorrowApprovalStatuses.Pending
-                        && a.ApproverRole == ApproverRoles.Lecturer
-                        && a.ApproverId != lecturerUserId
-                        && a.BorrowRequest.ClassId == classId
-                        && a.BorrowRequest.Status == BorrowRequestStatuses.Pending);
-
-        var requestIds = await waiting.Select(a => a.BorrowRequestId).Distinct().ToListAsync(ct);
-        if (requestIds.Count > 0)
-            await waiting.ExecuteUpdateAsync(s => s.SetProperty(a => a.ApproverId, lecturerUserId), ct);
-
-        return requestIds;
-    }
+    /// <summary>The borrow requests of a class still waiting for the lecturer, so a new lecturer can be told about them.</summary>
+    public static Task<List<Guid>> WaitingInClassAsync(IUnitOfWork uow, Guid classId, CancellationToken ct)
+        => uow.Repository<BorrowRequest>().QueryNoTracking()
+            .Where(r => r.ClassId == classId && r.Status == BorrowRequestStatuses.Pending)
+            .Select(r => r.BorrowRequestId)
+            .ToListAsync(ct);
 }

@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using SmartLab.BLL.Common.Exceptions;
 using SmartLab.BLL.Constants;
@@ -55,13 +55,6 @@ public class TeamFormationService : ITeamFormationService
         {
             var cls = await LockClassAsync(classId, token);
 
-            var studying = await _uow.Repository<ClassStudent>().QueryNoTracking()
-                .CountAsync(cs => cs.ClassId == classId && cs.Status == ClassStudentStatuses.Studying, token);
-            if (studying > 0 && !TeamSizePlanner.CanSplit(studying, request.MinTeamSize, request.MaxTeamSize))
-                throw new ConflictException(
-                    $"Lớp có {studying} sinh viên, không chia hết được thành các nhóm {request.MinTeamSize}–{request.MaxTeamSize} người. " +
-                    "Hãy giảm số tối thiểu hoặc tăng số tối đa");
-
             var largest = await _uow.Repository<TeamMember>().QueryNoTracking()
                 .Where(m => m.Team.ClassId == classId &&
                             (m.Status == TeamMemberStatuses.Accepted || m.Status == TeamMemberStatuses.Pending))
@@ -73,7 +66,24 @@ public class TeamFormationService : ITeamFormationService
                 throw new ConflictException(
                     $"Đang có nhóm {largest} thành viên (tính cả lời mời đang chờ), số tối đa không được nhỏ hơn {largest}");
 
+            var smallestWithProject = await _uow.Repository<Team>().QueryNoTracking()
+                .Where(t => t.ClassId == classId && t.Project != null)
+                .Select(t => (int?)t.TeamMembers.Count(m => m.Status == TeamMemberStatuses.Accepted))
+                .OrderBy(n => n)
+                .FirstOrDefaultAsync(token);
+            if (smallestWithProject.HasValue && request.MinTeamSize > smallestWithProject.Value)
+                throw new ConflictException(
+                    $"Đang có nhóm {smallestWithProject.Value} thành viên đã đăng ký đề tài, số tối thiểu không được lớn hơn {smallestWithProject.Value}");
+
             var deadline = ToUtc(request.Deadline!.Value);
+            var semesterEnd = await _uow.Repository<Class>().QueryNoTracking()
+                .Where(c => c.ClassId == classId)
+                .Select(c => c.Semester.EndDate)
+                .FirstAsync(token);
+            var deadlineDay = DateOnly.FromDateTime(deadline.AddHours(7));
+            if (deadlineDay > semesterEnd)
+                throw new BadRequestException($"Hạn chót chọn nhóm không được sau ngày kết thúc học kỳ ({semesterEnd:dd/MM/yyyy})");
+
             var differs = cls.MinTeamSize != request.MinTeamSize || cls.MaxTeamSize != request.MaxTeamSize
                           || cls.TeamFormationDeadline != deadline;
             cls.MinTeamSize = request.MinTeamSize;
@@ -127,6 +137,7 @@ public class TeamFormationService : ITeamFormationService
             EnsureNotFinished(team);
 
             _uow.Repository<TeamMember>().Remove(team.TeamMembers.Single(m => m.StudentId == studentProfileId));
+            TeamLeaderTransfer.CancelIfFor(team, studentProfileId);
             team.UpdatedAt = DateTime.UtcNow;
             await SaveOrConflictAsync(token);
             return (team.TeamId, team.TeamName);
@@ -172,24 +183,25 @@ public class TeamFormationService : ITeamFormationService
             })
             .ToListAsync(ct);
         var unassigned = await UnassignedStudentsQuery(classId)
-            .Select(cs => new
+            .Select(cs => new TeamFormationStudentItem
             {
-                cs.Student.User.IsActive,
-                Item = new TeamFormationStudentItem
-                {
-                    StudentProfileId = cs.StudentId,
-                    StudentCode = cs.Student.StudentCode,
-                    FullName = cs.Student.User.FullName,
-                },
+                StudentProfileId = cs.StudentId,
+                StudentCode = cs.Student.StudentCode,
+                FullName = cs.Student.User.FullName,
             })
             .ToListAsync(ct);
+        var notActivated = await NotActivatedStudentsQuery(classId).CountAsync(ct);
 
         if (unassigned.Count == 0 && teams.All(t => t.Count >= min))
-            return new AutoAssignPreviewResponse { Warnings = new[] { "Cả lớp đã có nhóm đủ người" } };
+        {
+            var done = new List<string> { "Cả lớp đã có nhóm đủ người" };
+            if (notActivated > 0)
+                done.Add(NotActivatedWarning(notActivated));
+            return new AutoAssignPreviewResponse { Warnings = done };
+        }
 
-        var shuffled = unassigned.Select(u => u.Item).OrderBy(_ => Random.Shared.Next()).ToList();
+        var shuffled = unassigned.OrderBy(_ => Random.Shared.Next()).ToList();
         var byId = shuffled.ToDictionary(s => s.StudentProfileId);
-        var active = unassigned.Where(u => u.IsActive).Select(u => u.Item.StudentProfileId).ToHashSet();
         var teamById = teams.ToDictionary(t => t.TeamId);
         var plan = TeamAutoAssigner.Build(
             teams.Select(t => new TeamAutoAssigner.TeamSlot(t.TeamId, t.TeamName, t.Count, !t.HasProject)).ToList(),
@@ -198,6 +210,9 @@ public class TeamFormationService : ITeamFormationService
         var allNames = await _uow.Repository<Team>().QueryNoTracking()
             .Where(t => t.ClassId == classId).Select(t => t.TeamName.ToLower()).ToListAsync(ct);
         var usedNames = new HashSet<string>(allNames);
+        var warnings = plan.Warnings.ToList();
+        if (notActivated > 0)
+            warnings.Add(NotActivatedWarning(notActivated));
         var nextNumber = 1;
         string NextName()
         {
@@ -224,7 +239,7 @@ public class TeamFormationService : ITeamFormationService
                 .Select(ids => new AutoAssignNewTeam
                 {
                     TeamName = NextName(),
-                    LeaderStudentProfileId = ids.Where(active.Contains).Append(ids[0]).First(),
+                    LeaderStudentProfileId = ids[0],
                     Students = ids.Select(id => byId[id]).ToList(),
                 })
                 .ToList(),
@@ -239,8 +254,8 @@ public class TeamFormationService : ITeamFormationService
                 })
                 .OrderBy(m => m.TargetTeamName).ThenBy(m => m.SourceTeamName)
                 .ToList(),
-            RequiresExceedMax = plan.ExceedsMax,
-            Warnings = plan.Warnings,
+            UnplacedStudents = plan.Unplaced.Select(id => byId[id]).ToList(),
+            Warnings = warnings,
         };
     }
 
@@ -271,8 +286,13 @@ public class TeamFormationService : ITeamFormationService
             var cls = await TeamFormationGate.HoldClassAsync(_uow, classId, token);
             if (cls.MinTeamSize is null || cls.MaxTeamSize is null)
                 throw new BadRequestException(NoSizeMessage);
-            if (request.Merges.Count > 0 && !TeamFormationGate.IsClosed(cls))
+            if (!TeamFormationGate.IsClosed(cls))
                 throw new ConflictException(NotClosedMessage);
+            var min = cls.MinTeamSize!.Value;
+            var small = request.NewTeams.Where(t => t.StudentProfileIds.Count < min).Select(t => t.TeamName.Trim()).ToList();
+            if (small.Count > 0)
+                throw new BadRequestException(
+                    $"Nhóm mới phải có ít nhất {min} thành viên: {string.Join(", ", small)}. Bạn chưa đủ người thì để chưa có nhóm");
             var max = cls.MaxTeamSize!.Value;
             var now = DateTime.UtcNow;
 
@@ -283,7 +303,7 @@ public class TeamFormationService : ITeamFormationService
             var invalid = allStudentIds.Except(eligible).ToList();
             if (invalid.Count > 0)
                 throw new BadRequestException(
-                    $"Có {invalid.Count} sinh viên không thuộc lớp, không còn Studying hoặc đã có nhóm",
+                    $"Có {invalid.Count} sinh viên không thuộc lớp, không còn Studying, chưa kích hoạt tài khoản hoặc đã có nhóm",
                     new Dictionary<string, string[]> { ["studentProfileIds"] = invalid.Select(i => i.ToString()).ToArray() });
 
             var teamIds = request.ExistingTeams.Select(t => t.TeamId)
@@ -466,6 +486,7 @@ public class TeamFormationService : ITeamFormationService
             else
             {
                 _uow.Repository<TeamMember>().Remove(source.TeamMembers.Single(m => m.StudentId == request.StudentProfileId));
+                TeamLeaderTransfer.CancelIfFor(source, request.StudentProfileId);
                 source.UpdatedAt = now;
             }
 
@@ -483,20 +504,31 @@ public class TeamFormationService : ITeamFormationService
     // ----------------------------------------------------------------------------------------------------------------
 
     /// <summary>
-    /// Studying students of the class who are neither a leader nor an Accepted member of any team. Students who have not
-    /// activated their account yet count too; locked accounts do not.
+    /// Studying students of the class with an active account who are neither a leader nor an Accepted member of any team.
+    /// Accounts that wait for activation or are locked are left out until they can log in.
     /// </summary>
     private IQueryable<ClassStudent> UnassignedStudentsQuery(Guid classId)
+        => WithoutTeamQuery(classId)
+            .Where(cs => cs.Student.User.IsActive)
+            .OrderBy(cs => cs.Student.StudentCode);
+
+    /// <summary>Studying students of the class without a team whose account still waits for activation.</summary>
+    private IQueryable<ClassStudent> NotActivatedStudentsQuery(Guid classId)
+        => WithoutTeamQuery(classId)
+            .Where(cs => !cs.Student.User.IsActive &&
+                         cs.Student.User.VerificationCodes.Any(c =>
+                             c.Purpose == VerificationPurposes.EmailVerification && c.UsedAt == null));
+
+    private IQueryable<ClassStudent> WithoutTeamQuery(Guid classId)
         => _uow.Repository<ClassStudent>().QueryNoTracking()
             .Where(cs => cs.ClassId == classId &&
                          cs.Status == ClassStudentStatuses.Studying &&
-                         (cs.Student.User.IsActive ||
-                          cs.Student.User.VerificationCodes.Any(c =>
-                              c.Purpose == VerificationPurposes.EmailVerification && c.UsedAt == null)) &&
                          !cs.Class.Teams.Any(t => t.LeaderId == cs.StudentId ||
                                                   t.TeamMembers.Any(m => m.StudentId == cs.StudentId &&
-                                                                         m.Status == TeamMemberStatuses.Accepted)))
-            .OrderBy(cs => cs.Student.StudentCode);
+                                                                         m.Status == TeamMemberStatuses.Accepted)));
+
+    private static string NotActivatedWarning(int count)
+        => $"{count} sinh viên chưa kích hoạt tài khoản nên không được xếp nhóm";
 
     /// <summary>
     /// Re-uses the student's old (Rejected) row in that team if any: (team_id, student_id) is the primary key.
@@ -592,7 +624,7 @@ public class TeamFormationService : ITeamFormationService
             })
             .ToListAsync(ct);
         var studying = await _uow.Repository<ClassStudent>().QueryNoTracking()
-            .CountAsync(cs => cs.ClassId == classId && cs.Status == ClassStudentStatuses.Studying, ct);
+            .CountAsync(cs => cs.ClassId == classId && cs.Status == ClassStudentStatuses.Studying && cs.Student.User.IsActive, ct);
 
         IReadOnlyList<int> suggestedSizes = Array.Empty<int>();
         if (cls.MinTeamSize is { } minSize && cls.MaxTeamSize is { } maxSize && TeamSizePlanner.CanSplit(studying, minSize, maxSize))
@@ -602,15 +634,14 @@ public class TeamFormationService : ITeamFormationService
         {
             ClassId = cls.ClassId,
             ClassCode = cls.ClassCode,
-            Status = cls.TeamFormationStatus,
             MinTeamSize = cls.MinTeamSize,
             MaxTeamSize = cls.MaxTeamSize,
-            OpenedAt = cls.TeamFormationOpenedAt,
             Deadline = cls.TeamFormationDeadline,
             StudentsCanChangeTeams = cls.MinTeamSize != null && cls.MaxTeamSize != null && !TeamFormationGate.IsClosed(cls),
             SuggestedSizes = suggestedSizes,
             StudyingStudents = studying,
             TeamCount = teams.Count,
+            MaxTeamCount = cls.MinTeamSize is { } minTeam ? TeamSizePlanner.MaxTeams(studying, minTeam) : null,
             UnassignedCount = unassigned.Count,
             UnderMinTeamCount = teams.Count(t => t.IsUnderMin),
             Teams = includeDetails ? teams : Array.Empty<TeamFormationTeamItem>(),
@@ -646,7 +677,7 @@ public class TeamFormationService : ITeamFormationService
     {
         await _uow.Repository<Class>().Query()
             .Where(c => c.ClassId == classId)
-            .ExecuteUpdateAsync(s => s.SetProperty(c => c.TeamFormationStatus, c => c.TeamFormationStatus), ct);
+            .ExecuteUpdateAsync(s => s.SetProperty(c => c.MaxStudents, c => c.MaxStudents), ct);
         return await _uow.Repository<Class>().Query().FirstOrDefaultAsync(c => c.ClassId == classId, ct)
                ?? throw new NotFoundException("Lớp học", classId);
     }

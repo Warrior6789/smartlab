@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using SmartLab.BLL.Common.Exceptions;
 using SmartLab.BLL.Constants;
@@ -29,6 +29,22 @@ public class TeamService : ITeamService
         _changes = changes;
     }
 
+    /// <summary>
+    /// A class of 30 with teams of at least 4 holds 7 teams at most: once they exist the others must join one of them,
+    /// so students cannot each open a team of their own. Called while the class row is held, so two students cannot
+    /// pass the check at the same time.
+    /// </summary>
+    private async Task EnsureRoomForNewTeamAsync(Class cls, CancellationToken ct)
+    {
+        var studying = await _uow.Repository<ClassStudent>().QueryNoTracking()
+            .CountAsync(cs => cs.ClassId == cls.ClassId && cs.Status == StudyingStatus && cs.Student.User.IsActive, ct);
+        var maxTeams = TeamSizePlanner.MaxTeams(studying, cls.MinTeamSize!.Value);
+        var teams = await _uow.Repository<Team>().QueryNoTracking().CountAsync(t => t.ClassId == cls.ClassId, ct);
+        if (teams >= maxTeams)
+            throw new ConflictException(
+                $"Lớp đã đủ {maxTeams} nhóm, không tạo thêm được. Hãy nhận lời mời vào một nhóm hoặc chờ giảng viên xếp nhóm");
+    }
+
     public async Task<TeamResponse> CreateTeamAsync(
         Guid classId, CreateTeamRequest request, CancellationToken ct = default)
     {
@@ -41,10 +57,12 @@ public class TeamService : ITeamService
                 await GetCurrentStudentAsync(token);
                 await EnsureActiveEnrollmentAsync(classId, student.StudentProfileId, token);
                 EnsureStudentAssociationLocked(studentLocked);
-                await TeamFormationGate.EnsureOpenForStudentsAsync(_uow, classId, token);
+                var cls = await TeamFormationGate.EnsureOpenForStudentsAsync(_uow, classId, token);
 
                 if (await HasActiveTeamAssociationAsync(classId, student.StudentProfileId, null, token))
                     throw new ConflictException("Bạn đã là thành viên, đang có lời mời hoặc đang là trưởng nhóm khác trong lớp này");
+
+                await EnsureRoomForNewTeamAsync(cls, token);
 
                 var teamName = request.TeamName.Trim();
                 var normalizedName = teamName.ToLower();
@@ -352,6 +370,7 @@ public class TeamService : ITeamService
             await EnsureMembershipEditableAsync(teamId, ct);
             await TeamFormationGate.EnsureOpenForStudentsAsync(_uow, team.ClassId, ct);
             _uow.Repository<TeamMember>().Remove(member);
+            TeamLeaderTransfer.CancelIfFor(team, student.StudentProfileId);
         }, ct);
         await _changes.TeamChangedAsync(teamId, student.StudentProfileId);
         return result;
@@ -394,10 +413,11 @@ public class TeamService : ITeamService
                 throw new BadRequestException("Không thể xóa trưởng nhóm");
             var member = team.TeamMembers.FirstOrDefault(m => m.StudentId == studentProfileId
                                                              && m.Status == TeamMemberStatuses.Accepted)
-                ?? throw new NotFoundException("Không tìm thấy thành viên Accepted trong nhóm");
+                ?? throw new NotFoundException("Không tìm thấy thành viên chính thức trong nhóm");
             await EnsureMembershipEditableAsync(teamId, ct);
             await TeamFormationGate.EnsureOpenForStudentsAsync(_uow, team.ClassId, ct);
             _uow.Repository<TeamMember>().Remove(member);
+            TeamLeaderTransfer.CancelIfFor(team, studentProfileId);
         }, ct);
         await _changes.TeamChangedAsync(teamId, studentProfileId);
         await _notifier.MemberRemovedAsync(teamId, studentProfileId, CancellationToken.None);
@@ -408,6 +428,8 @@ public class TeamService : ITeamService
     {
         var userId = _currentUser.UserId ?? throw new UnauthorizedException();
         var observed = await TeamMutationLock.ReadAsync(_uow, teamId, ct);
+        var oldLeaderId = observed.LeaderId;
+        var direct = false;
         var result = await MutateTeamAsync(observed, async (team, _, _) =>
         {
             var studentLeader = _currentUser.IsInRole(RoleNames.Student) && team.Leader.UserId == userId;
@@ -421,26 +443,67 @@ public class TeamService : ITeamService
             if (target is null || !await _uow.Repository<ClassStudent>().QueryNoTracking()
                     .AnyAsync(cs => cs.ClassId == team.ClassId && cs.StudentId == request.StudentProfileId
                                     && cs.Status == StudyingStatus, ct))
-                throw new BadRequestException("Trưởng nhóm mới phải là thành viên Accepted và đang Studying trong lớp");
+                throw new BadRequestException("Trưởng nhóm mới phải là thành viên chính thức và đang theo học trong lớp");
             if (!team.TeamMembers.Any(m => m.StudentId == team.LeaderId && m.Status == TeamMemberStatuses.Accepted))
                 throw new ConflictException("Dữ liệu trưởng nhóm hiện tại không nhất quán, vui lòng kiểm tra lại");
 
+            oldLeaderId = team.LeaderId;
             if (lecturer || _currentUser.IsInRole(RoleNames.Admin))
             {
-                var approved = await _uow.Repository<Project>().QueryNoTracking()
-                    .AnyAsync(p => p.TeamId == teamId && p.Status == ProjectStatuses.Approved, ct);
-                if (approved)
-                    throw new ConflictException("Đề tài của nhóm đã được duyệt, không đổi trưởng nhóm được");
+                direct = true;
+                team.LeaderId = target.StudentId;
+                team.PendingLeaderId = null;
+                team.LeaderTransferRequestedAt = null;
+                return;
             }
-            else
-            {
-                await EnsureMembershipEditableAsync(teamId, ct);
-                await TeamFormationGate.EnsureOpenForStudentsAsync(_uow, team.ClassId, ct);
-            }
-            team.LeaderId = target.StudentId;
+
+            await EnsureMembershipEditableAsync(teamId, ct);
+            team.PendingLeaderId = target.StudentId;
+            team.LeaderTransferRequestedAt = DateTime.UtcNow;
         }, ct);
         await _changes.TeamChangedAsync(teamId);
-        await _notifier.LeaderTransferredAsync(teamId, observed.LeaderId, request.StudentProfileId, CancellationToken.None);
+        if (direct)
+            await _notifier.LeaderTransferredAsync(teamId, oldLeaderId, request.StudentProfileId, CancellationToken.None);
+        else
+            await _notifier.LeaderTransferRequestedAsync(teamId, request.StudentProfileId, CancellationToken.None);
+        return result;
+    }
+
+    public async Task<TeamResponse> RespondLeaderTransferAsync(
+        Guid teamId, RespondLeaderTransferRequest request, CancellationToken ct = default)
+    {
+        var student = await GetCurrentStudentAsync(ct);
+        var accepting = request.Decision.Equals(TeamMemberStatuses.Accepted, StringComparison.OrdinalIgnoreCase);
+        var observed = await TeamMutationLock.ReadAsync(_uow, teamId, ct);
+        var oldLeaderId = observed.LeaderId;
+
+        var result = await MutateTeamAsync(observed, async (team, _, _) =>
+        {
+            if (team.PendingLeaderId != student.StudentProfileId)
+                throw new ConflictException("Không có đề nghị làm trưởng nhóm nào đang chờ bạn trong nhóm này");
+            oldLeaderId = team.LeaderId;
+            team.PendingLeaderId = null;
+            team.LeaderTransferRequestedAt = null;
+            if (!accepting)
+                return;
+
+            var isMember = team.TeamMembers.Any(m => m.StudentId == student.StudentProfileId && m.Status == TeamMemberStatuses.Accepted);
+            var studying = await _uow.Repository<ClassStudent>().QueryNoTracking()
+                .AnyAsync(cs => cs.ClassId == team.ClassId && cs.StudentId == student.StudentProfileId && cs.Status == StudyingStatus, ct);
+            if (!isMember || !studying)
+                throw new ConflictException("Bạn không còn là thành viên đang học của nhóm này");
+            var hasProject = await _uow.Repository<Project>().QueryNoTracking()
+                .AnyAsync(p => p.TeamId == teamId, ct);
+            if (hasProject)
+                throw new ConflictException("Nhóm đã đăng ký đề tài nên không đổi trưởng nhóm được nữa");
+            team.LeaderId = student.StudentProfileId;
+        }, ct);
+
+        await _changes.TeamChangedAsync(teamId);
+        if (accepting)
+            await _notifier.LeaderTransferredAsync(teamId, oldLeaderId, student.StudentProfileId, CancellationToken.None);
+        else
+            await _notifier.LeaderTransferRejectedAsync(teamId, student.StudentProfileId, CancellationToken.None);
         return result;
     }
 
@@ -510,7 +573,7 @@ public class TeamService : ITeamService
                             cs.StudentId == studentId &&
                             cs.Status == StudyingStatus, ct);
         if (!isEnrolled)
-            throw new ForbiddenException("Sinh viên không thuộc lớp hoặc không còn ở trạng thái Studying");
+            throw new ForbiddenException("Sinh viên không thuộc lớp hoặc không còn đang theo học trong lớp");
     }
 
     private async Task<bool> HasActiveTeamAssociationAsync(
@@ -528,18 +591,6 @@ public class TeamService : ITeamService
                             tm.StudentId == studentId &&
                             (tm.Status == TeamMemberStatuses.Accepted || (includePending && tm.Status == TeamMemberStatuses.Pending)) &&
                             (!excludedTeamId.HasValue || tm.TeamId != excludedTeamId.Value), ct);
-    }
-
-    private async Task<Team> GetTeamForLeaderAsync(Guid teamId, Guid studentId, CancellationToken ct)
-    {
-        var team = await _uow.Repository<Team>().Query()
-                       .FirstOrDefaultAsync(t => t.TeamId == teamId, ct)
-                   ?? throw new NotFoundException("Không tìm thấy nhóm");
-
-        if (team.LeaderId != studentId)
-            throw new ForbiddenException("Chỉ trưởng nhóm mới được thực hiện thao tác này");
-
-        return team;
     }
 
     private async Task<Team> LoadTeamAsync(Guid teamId, CancellationToken ct)

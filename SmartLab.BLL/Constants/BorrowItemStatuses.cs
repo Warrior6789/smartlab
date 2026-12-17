@@ -8,6 +8,4 @@ public static class BorrowItemStatuses
     public const string Returned = "Returned";
     public const string Damaged = "Damaged";
     public const string Lost = "Lost";
-
-    public static readonly IReadOnlyList<string> All = new[] { Pending, Issued, Returned, Damaged, Lost };
 }

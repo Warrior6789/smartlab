@@ -29,7 +29,7 @@ internal static class TeamFormationGate
     {
         await uow.Repository<Class>().Query()
             .Where(c => c.ClassId == classId)
-            .ExecuteUpdateAsync(s => s.SetProperty(c => c.TeamFormationStatus, c => c.TeamFormationStatus), ct);
+            .ExecuteUpdateAsync(s => s.SetProperty(c => c.MaxStudents, c => c.MaxStudents), ct);
         return await ReadAsync(uow, classId, ct);
     }
 

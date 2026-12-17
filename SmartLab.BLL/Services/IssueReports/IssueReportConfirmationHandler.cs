@@ -11,6 +11,7 @@ internal static class IssueReportConfirmationHandler
 {
     private const string ComponentItemBorrowed = "Borrowed";
     private const string ComponentItemAvailable = "Available";
+    private const string ComponentItemDamaged = "Damaged";
     private const string ComponentItemRetired = "Retired";
     private const string ComponentItemLost = "Lost";
     private const string BorrowItemIssued = "Issued";
@@ -33,7 +34,7 @@ internal static class IssueReportConfirmationHandler
             : ComponentItemAvailable;
         var finalItemStatus = report.IssueType == IssueTypes.Lost
             ? ComponentItemLost
-            : ComponentItemRetired;
+            : ComponentItemDamaged;
 
         var affectedItems = await uow.Repository<ComponentItem>().Query()
             .Where(item => item.ItemId == report.ComponentItemId &&
@@ -67,22 +68,7 @@ internal static class IssueReportConfirmationHandler
                 throw new ConflictException("Dòng mượn đã thay đổi, không thể xác nhận sự cố");
         }
 
-        var reasonPrefix = report.IssueType == IssueTypes.Lost ? "Lost" : "Retired";
-        var reason = AppendNote($"{reasonPrefix}: sự cố {report.IssueReportId}", note);
-        await uow.Repository<InventoryTransaction>().AddAsync(new InventoryTransaction
-        {
-            TransactionId = Guid.NewGuid(),
-            Type = InventoryRetire,
-            ComponentId = report.ComponentItem.ComponentId,
-            CabinetId = report.ComponentItem.CabinetId,
-            ItemId = report.ComponentItem.ItemId,
-            // Borrowing already deducted an issued item through its Borrow transaction.
-            QuantityChange = report.BorrowItemId.HasValue ? 0 : -1,
-            Reason = reason,
-            CreatedBy = actorId,
-            CreatedAt = now,
-            BorrowRequestId = report.BorrowItem?.BorrowRequestId,
-        }, ct);
+        // Cả Hư hỏng (Damaged) và Mất (Lost) đều chờ Thủ kho lập Phiếu xuất kho mới chuyển Retired và ghi giảm sổ kho (-1).
     }
 
     private static string AppendNote(string prefix, string? note)

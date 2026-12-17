@@ -11,6 +11,7 @@ public class IssueReportListItemResponse
     public DateTime? ResolvedAt { get; set; }
     public Guid ComponentItemId { get; set; }
     public string? ItemCode { get; set; }
+    public string? ItemStatus { get; set; }
     public Guid? ComponentId { get; set; }
     public string? ComponentCode { get; set; }
     public string? ComponentName { get; set; }

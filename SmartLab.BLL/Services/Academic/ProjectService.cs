@@ -9,6 +9,7 @@ using Microsoft.Extensions.Logging;
 using SmartLab.BLL.External.CurrentUser;
 using SmartLab.BLL.External.Storage;
 using SmartLab.BLL.Interfaces.Academic;
+using SmartLab.BLL.Interfaces.AuditLogs;
 using SmartLab.BLL.Interfaces.Borrowing;
 using SmartLab.BLL.Interfaces.Notifications;
 using SmartLab.BLL.Services.Borrowing;
@@ -34,17 +35,24 @@ public class ProjectService : IProjectService
     /// <summary>Vietnam has no DST, so a fixed UTC+7 offset is exact.</summary>
     private static readonly TimeSpan VietnamUtcOffset = TimeSpan.FromHours(7);
 
+    private static readonly string[] UnreturnedBorrowStatuses =
+    {
+        BorrowRequestStatuses.Pending, BorrowRequestStatuses.Approved, BorrowRequestStatuses.Ready,
+        BorrowRequestStatuses.Borrowing, BorrowRequestStatuses.Overdue,
+    };
+
     private readonly IUnitOfWork _uow;
     private readonly ICurrentUserService _currentUser;
     private readonly IBorrowNotifier _notifier;
     private readonly IProjectNotifier _projectNotifier;
     private readonly IChangeBroadcaster _changes;
     private readonly IFileStorage _fileStorage;
+    private readonly IAuditLogger _auditLogger;
     private readonly ILogger<ProjectService> _logger;
 
     public ProjectService(
         IUnitOfWork uow, ICurrentUserService currentUser, IBorrowNotifier notifier, IProjectNotifier projectNotifier,
-        IChangeBroadcaster changes, IFileStorage fileStorage, ILogger<ProjectService> logger)
+        IChangeBroadcaster changes, IFileStorage fileStorage, IAuditLogger auditLogger, ILogger<ProjectService> logger)
     {
         _uow = uow;
         _currentUser = currentUser;
@@ -52,6 +60,7 @@ public class ProjectService : IProjectService
         _projectNotifier = projectNotifier;
         _changes = changes;
         _fileStorage = fileStorage;
+        _auditLogger = auditLogger;
         _logger = logger;
     }
 
@@ -191,19 +200,10 @@ public class ProjectService : IProjectService
                                BorrowDate = r.BorrowDate,
                                DueDate = r.DueDate,
                                RejectReason = r.RejectReason,
-                               Approvals = r.BorrowApprovals
-                                   .OrderBy(a => a.StepNo)
-                                   .Select(a => new BorrowApprovalResponse
-                                   {
-                                       StepNo = a.StepNo,
-                                       ApproverRole = a.ApproverRole,
-                                       ApproverId = a.ApproverId,
-                                       ApproverName = a.Approver.FullName,
-                                       Status = a.Status,
-                                       Comment = a.Comment,
-                                       DecidedAt = a.DecidedAt,
-                                   })
-                                   .ToList(),
+                               ReviewedBy = r.ReviewedBy,
+                               ReviewedByName = r.ReviewedByNavigation != null ? r.ReviewedByNavigation.FullName : null,
+                               ReviewedAt = r.ReviewedAt,
+                               ReviewComment = r.ReviewComment,
                            })
                            .ToList(),
                    })
@@ -227,6 +227,7 @@ public class ProjectService : IProjectService
             throw new ConflictException("Nhóm đã có project");
 
         await EnsureComponentsUsableAsync(request.Components, ct);
+        await LabSplit.EnsureOnClassLabListAsync(_uow, team.ClassId, request.Components.Select(c => c.ComponentId).ToList(), ct);
 
         var now = DateTime.UtcNow;
         var project = new Project
@@ -255,6 +256,13 @@ public class ProjectService : IProjectService
                     .AnyAsync(m => m.TeamId == teamId && m.Status == TeamMemberStatuses.Pending, token))
                 throw new ConflictException("Nhóm vẫn còn lời mời đang chờ trả lời, hãy hủy hoặc chờ các bạn trả lời trước khi đăng ký đề tài");
             await TeamFormationGate.EnsureReadyForProjectAsync(_uow, current.ClassId, teamId, token);
+            var trackedTeam = await _uow.Repository<Team>().Query().SingleAsync(t => t.TeamId == teamId, token);
+            if (trackedTeam.PendingLeaderId != null)
+            {
+                trackedTeam.PendingLeaderId = null;
+                trackedTeam.LeaderTransferRequestedAt = null;
+                trackedTeam.UpdatedAt = now;
+            }
             try
             {
                 await _uow.Repository<Project>().AddAsync(project, token);
@@ -286,6 +294,13 @@ public class ProjectService : IProjectService
 
         var components = request.Components!;
         await EnsureComponentsUsableAsync(components, ct);
+
+        var savedIds = await _uow.Repository<ProjectComponent>().QueryNoTracking()
+            .Where(pc => pc.ProjectId == projectId)
+            .Select(pc => pc.ComponentId)
+            .ToListAsync(ct);
+        var addedIds = components.Select(c => c.ComponentId).Where(id => !savedIds.Contains(id)).ToList();
+        await LabSplit.EnsureOnClassLabListAsync(_uow, project.ClassId, addedIds, ct);
 
         var title = request.Title.Trim();
         var description = CleanText(request.Description);
@@ -338,8 +353,10 @@ public class ProjectService : IProjectService
         Guid projectId, UpdateProjectLinksRequest request, CancellationToken ct = default)
     {
         var project = await GetProjectForLeaderAsync(projectId, ct);
+        if (project.Status != ProjectStatuses.Approved)
+            throw new ConflictException("Chỉ đề tài đã được duyệt mới có thể cập nhật bài nộp cuối kỳ");
         if (project.FinalStatus != null && FinalSubmissionStatuses.Locked.Contains(project.FinalStatus))
-            throw new ConflictException("Bài nộp đang chờ hoặc đã được xác nhận, không sửa link được");
+            throw new ConflictException("Bài nộp đang chờ hoặc đã được xác nhận, không sửa đường dẫn được");
 
         var result = await MutateFinalContentAsync(projectId, p =>
         {
@@ -461,9 +478,11 @@ public class ProjectService : IProjectService
 
         var project = await _uow.Repository<Project>().QueryNoTracking()
                           .FirstOrDefaultAsync(p => p.ProjectId == projectId, ct)
-                      ?? throw new NotFoundException("Không tìm thấy project");
+                      ?? throw new NotFoundException("Không tìm thấy đề tài");
+        if (project.Status != ProjectStatuses.Approved)
+            throw new ConflictException("Chỉ đề tài đã được duyệt mới có thể cập nhật bài nộp cuối kỳ");
         if (project.FinalStatus != null && FinalSubmissionStatuses.Locked.Contains(project.FinalStatus))
-            throw new ConflictException("Bài nộp đang chờ hoặc đã được xác nhận, không sửa file được");
+            throw new ConflictException("Bài nộp đang chờ hoặc đã được xác nhận, không sửa tệp được");
 
         return project;
     }
@@ -490,6 +509,8 @@ public class ProjectService : IProjectService
 
             await GetProjectForLeaderAsync(projectId, ct);
             var project = await _uow.Repository<Project>().Query().SingleAsync(p => p.ProjectId == projectId, ct);
+            if (project.Status != ProjectStatuses.Approved)
+                throw new ConflictException("Chỉ đề tài đã được duyệt mới có thể cập nhật bài nộp cuối kỳ");
             var oldKey = previousKey(project);
             change(project);
             project.UpdatedAt = DateTime.UtcNow;
@@ -549,6 +570,82 @@ public class ProjectService : IProjectService
         }
     }
 
+    public async Task<BorrowPreviewResponse> PreviewBorrowAsync(
+        Guid projectId, BorrowPreviewRequest request, CancellationToken ct = default)
+    {
+        var project = await GetProjectForLeaderAsync(projectId, ct);
+
+        var requested = request.Components
+            .GroupBy(c => c.ComponentId)
+            .Select(g => new ProjectComponentRequest { ComponentId = g.Key, Quantity = g.Sum(c => c.Quantity) })
+            .ToList();
+        if (requested.Count == 0)
+        {
+            requested = await _uow.Repository<ProjectComponent>().QueryNoTracking()
+                .Where(pc => pc.ProjectId == projectId)
+                .Select(pc => new ProjectComponentRequest { ComponentId = pc.ComponentId, Quantity = pc.Quantity })
+                .ToListAsync(ct);
+        }
+
+        var result = new BorrowPreviewResponse();
+        if (requested.Count == 0)
+            return result;
+
+        var ids = requested.Select(r => r.ComponentId).ToList();
+        var components = await _uow.Repository<Component>().QueryNoTracking()
+            .Where(c => ids.Contains(c.ComponentId))
+            .Select(c => new { c.ComponentId, Code = c.ShortCode ?? c.ComponentCode, c.ComponentName, c.Unit, c.IsActive })
+            .ToDictionaryAsync(c => c.ComponentId, ct);
+        if (components.Count != ids.Count)
+            throw new NotFoundException("Không tìm thấy linh kiện");
+
+        var inactive = components.Values.Where(c => !c.IsActive).Select(c => c.ComponentName).ToList();
+        if (inactive.Count > 0)
+        {
+            result.Problem = $"Linh kiện đã ngừng sử dụng: {string.Join(", ", inactive)}";
+            return result;
+        }
+
+        List<LabSplit.LabLines> split;
+        try
+        {
+            split = await LabSplit.SplitAsync(_uow, project.ClassId,
+                requested.Select(r => new LabSplit.Line(r.ComponentId, components[r.ComponentId].ComponentName, r.Quantity)).ToList(), ct);
+        }
+        catch (BadRequestException ex)
+        {
+            result.Problem = ex.Message;
+            return result;
+        }
+
+        var roomIds = split.Select(s => s.RoomId).ToList();
+        var roomNames = await _uow.Repository<LabRoom>().QueryNoTracking()
+            .Where(r => roomIds.Contains(r.RoomId))
+            .ToDictionaryAsync(r => r.RoomId, r => r.RoomName, ct);
+
+        foreach (var lab in split)
+        {
+            result.Labs.Add(new BorrowPreviewLabResponse
+            {
+                RoomId = lab.RoomId,
+                RoomCode = lab.RoomCode,
+                RoomName = roomNames.GetValueOrDefault(lab.RoomId) ?? string.Empty,
+                Lines = lab.Lines
+                    .Select(l => new BorrowPreviewLineResponse
+                    {
+                        ComponentId = l.ComponentId,
+                        ComponentCode = components[l.ComponentId].Code,
+                        ComponentName = l.ComponentName,
+                        Unit = components[l.ComponentId].Unit,
+                        Quantity = l.Quantity,
+                    })
+                    .OrderBy(l => l.ComponentName)
+                    .ToList(),
+            });
+        }
+        return result;
+    }
+
     public async Task<ProjectDetailResponse> SubmitProjectAsync(
         Guid projectId, SubmitProjectRequest request, CancellationToken ct = default)
     {
@@ -566,7 +663,7 @@ public class ProjectService : IProjectService
         if (lecturerId == null)
             throw new BadRequestException("Lớp chưa có giảng viên phụ trách nên chưa gửi duyệt được");
 
-        BorrowRequest? borrowRequest = null;
+        var borrowRequests = new List<BorrowRequest>();
         var attempt = 1;
         while (true)
         {
@@ -588,47 +685,24 @@ public class ProjectService : IProjectService
                     if (updated == 0)
                         throw new ConflictException(StatusChangedMessage);
 
-                    var lines = new List<SubmitLine>();
-                    if (borrowRequest == null)
-                        lines = await LoadSubmitLinesAsync(projectId, token);
-
-                    if (lines.Count > 0)
+                    if (borrowRequests.Count == 0)
                     {
-                        var roomId = await CourseRoom.GetForClassAsync(_uow, project.ClassId, token);
-                        await EnsureRoomStockAsync(roomId, lines, token);
-                        var dueDate = await BorrowDeadline.GetDueDateForNewRequestAsync(_uow, project.ClassId, token);
-
-                        borrowRequest = new BorrowRequest
+                        var lines = await LoadSubmitLinesAsync(projectId, token);
+                        if (lines.Count > 0)
                         {
-                            RequestCode = await GenerateRequestCodeAsync(now, token),
-                            RequesterId = userId,
-                            ClassId = project.ClassId,
-                            ProjectId = projectId,
-                            Purpose = $"Mượn linh kiện cho project: {project.Title}",
-                            Status = BorrowRequestStatuses.Pending,
-                            RequestDate = now,
-                            DueDate = dueDate,
-                            RoomId = roomId,
-                        };
-                        foreach (var line in lines)
-                        {
-                            borrowRequest.BorrowItems.Add(new BorrowItem
+                            await EnsureNoOverdueBorrowAsync(userId, project.TeamId!.Value, now, token);
+                            var split = await LabSplit.SplitAsync(_uow, project.ClassId,
+                                lines.Select(l => new LabSplit.Line(l.ComponentId, l.ComponentName, l.Quantity)).ToList(), token);
+                            var dueDate = await BorrowDeadline.GetDueDateForNewRequestAsync(_uow, project.ClassId, token);
+                            var codes = await GenerateRequestCodesAsync(now, split.Count, token);
+                            for (var i = 0; i < split.Count; i++)
                             {
-                                ComponentId = line.ComponentId,
-                                Quantity = line.Quantity,
-                                Status = BorrowItemStatuses.Pending,
-                            });
+                                borrowRequests.Add(NewBorrowRequest(split[i], codes[i], userId, project,
+                                    $"Mượn linh kiện cho project: {project.Title}", now, dueDate));
+                            }
+                            foreach (var borrowRequest in borrowRequests)
+                                await _uow.Repository<BorrowRequest>().AddAsync(borrowRequest, token);
                         }
-                        borrowRequest.BorrowApprovals.Add(new BorrowApproval
-                        {
-                            StepNo = 1,
-                            ApproverRole = ApproverRoles.Lecturer,
-                            ApproverId = lecturerId.Value,
-                            Status = BorrowApprovalStatuses.Pending,
-                            CreatedAt = now,
-                        });
-
-                        await _uow.Repository<BorrowRequest>().AddAsync(borrowRequest, token);
                     }
                     await _uow.SaveChangesAsync(token);
                     return true;
@@ -642,14 +716,19 @@ public class ProjectService : IProjectService
                                                } && attempt < MaxCodeAttempts)
             {
                 attempt++;
-                borrowRequest!.RequestCode = await GenerateRequestCodeAsync(now, ct);
+                var codes = await GenerateRequestCodesAsync(now, borrowRequests.Count, ct);
+                for (var i = 0; i < borrowRequests.Count; i++)
+                    borrowRequests[i].RequestCode = codes[i];
             }
         }
 
-        if (borrowRequest != null)
+        if (borrowRequests.Count > 0)
         {
-            await _notifier.SubmittedAsync(borrowRequest.BorrowRequestId, ct);
-            await _changes.BorrowRequestChangedAsync(borrowRequest.BorrowRequestId);
+            foreach (var borrowRequest in borrowRequests)
+            {
+                await _notifier.SubmittedAsync(borrowRequest.BorrowRequestId, ct);
+                await _changes.BorrowRequestChangedAsync(borrowRequest.BorrowRequestId);
+            }
         }
         else
         {
@@ -664,13 +743,24 @@ public class ProjectService : IProjectService
     {
         var project = await GetProjectForLeaderAsync(projectId, ct);
         var deadline = await BorrowDeadline.GetAsync(_uow, project.ClassId, ct);
+        var maxTimes = await BorrowDeadline.GetSupplementaryMaxTimesAsync(_uow, ct);
+        var usedCount = await CountSupplementarySubmissionsAsync(projectId, ct);
+        var remainingCount = Math.Max(0, maxTimes - usedCount);
 
         return new BorrowDeadlineResponse
         {
             DueDate = deadline.DueDate,
+            BorrowCloseDate = deadline.BorrowCloseDate,
             SemesterCode = deadline.SemesterCode,
             DaysLeft = deadline.DaysLeft,
+            DaysLeftToBorrow = deadline.DaysLeftToBorrow,
+            CutoffDaysBeforeDue = deadline.CutoffDaysBeforeDue,
             CanBorrow = deadline.CanBorrow,
+            SupplementaryOpenDate = project.Status == ProjectStatuses.Approved ? project.ReviewedAt : null,
+            SupplementaryUsedCount = usedCount,
+            SupplementaryMaxTimes = maxTimes,
+            SupplementaryRemainingCount = remainingCount,
+            CanSupplementaryBorrow = deadline.CanBorrow && project.Status == ProjectStatuses.Approved && remainingCount > 0,
         };
     }
 
@@ -686,10 +776,11 @@ public class ProjectService : IProjectService
             throw new ConflictException("Đã nộp bài cuối, không mượn thêm được");
 
         var now = DateTime.UtcNow;
+        await EnsureNoOverdueBorrowAsync(userId, project.TeamId!.Value, now, ct);
         await EnsureComponentsUsableAsync(request.Components, ct);
         var lines = await LoadRequestLinesAsync(request.Components, ct);
 
-        var roomId = await CourseRoom.GetForClassAsync(_uow, project.ClassId, ct);
+        await LabSplit.EnsureOnClassLabListAsync(_uow, project.ClassId, request.Components.Select(c => c.ComponentId).ToList(), ct);
         var dueDate = await BorrowDeadline.GetDueDateForNewRequestAsync(_uow, project.ClassId, ct);
 
         var lecturerId = await _uow.Repository<Class>().QueryNoTracking()
@@ -699,9 +790,9 @@ public class ProjectService : IProjectService
         if (lecturerId == null)
             throw new BadRequestException("Lớp chưa có giảng viên phụ trách nên chưa gửi duyệt được");
 
-        var purpose = $"Mượn bổ sung cho project: {project.Title}. Lý do: {request.Reason.Trim()}";
+        var purpose = $"{BorrowPurposes.SupplementaryPrefix} {project.Title}. Lý do: {request.Reason.Trim()}";
 
-        BorrowRequest? borrowRequest = null;
+        var borrowRequests = new List<BorrowRequest>();
         var attempt = 1;
         while (true)
         {
@@ -719,46 +810,27 @@ public class ProjectService : IProjectService
                     if (locked == 0)
                         throw new ConflictException(StatusChangedMessage);
 
-                    if (borrowRequest == null)
+                    if (borrowRequests.Count == 0)
                     {
                         var hasPending = await _uow.Repository<BorrowRequest>().QueryNoTracking()
                             .AnyAsync(r => r.ProjectId == projectId && r.Status == BorrowRequestStatuses.Pending, token);
                         if (hasPending)
                             throw new ConflictException("Nhóm đang có đơn mượn thêm chờ duyệt");
 
-                        await EnsureRoomStockAsync(roomId, lines, token);
+                        var maxTimes = await BorrowDeadline.GetSupplementaryMaxTimesAsync(_uow, token);
+                        if (maxTimes == 0)
+                            throw new ConflictException("Hệ thống hiện đang khóa chức năng mượn thêm linh kiện");
+                        var usedCount = await CountSupplementarySubmissionsAsync(projectId, token);
+                        if (usedCount >= maxTimes)
+                            throw new ConflictException($"Đề tài đã sử dụng hết {maxTimes}/{maxTimes} lượt gửi đơn mượn thêm");
 
-                        borrowRequest = new BorrowRequest
-                        {
-                            RequestCode = await GenerateRequestCodeAsync(now, token),
-                            RequesterId = userId,
-                            ClassId = project.ClassId,
-                            ProjectId = projectId,
-                            Purpose = purpose,
-                            Status = BorrowRequestStatuses.Pending,
-                            RequestDate = now,
-                            DueDate = dueDate,
-                            RoomId = roomId,
-                        };
-                        foreach (var line in lines)
-                        {
-                            borrowRequest.BorrowItems.Add(new BorrowItem
-                            {
-                                ComponentId = line.ComponentId,
-                                Quantity = line.Quantity,
-                                Status = BorrowItemStatuses.Pending,
-                            });
-                        }
-                        borrowRequest.BorrowApprovals.Add(new BorrowApproval
-                        {
-                            StepNo = 1,
-                            ApproverRole = ApproverRoles.Lecturer,
-                            ApproverId = lecturerId.Value,
-                            Status = BorrowApprovalStatuses.Pending,
-                            CreatedAt = now,
-                        });
-
-                        await _uow.Repository<BorrowRequest>().AddAsync(borrowRequest, token);
+                        var split = await LabSplit.SplitAsync(_uow, project.ClassId,
+                            lines.Select(l => new LabSplit.Line(l.ComponentId, l.ComponentName, l.Quantity)).ToList(), token);
+                        var codes = await GenerateRequestCodesAsync(now, split.Count, token);
+                        for (var i = 0; i < split.Count; i++)
+                            borrowRequests.Add(NewBorrowRequest(split[i], codes[i], userId, project, purpose, now, dueDate));
+                        foreach (var borrowRequest in borrowRequests)
+                            await _uow.Repository<BorrowRequest>().AddAsync(borrowRequest, token);
                     }
                     await _uow.SaveChangesAsync(token);
                     return true;
@@ -772,12 +844,17 @@ public class ProjectService : IProjectService
                                                } && attempt < MaxCodeAttempts)
             {
                 attempt++;
-                borrowRequest!.RequestCode = await GenerateRequestCodeAsync(now, ct);
+                var codes = await GenerateRequestCodesAsync(now, borrowRequests.Count, ct);
+                for (var i = 0; i < borrowRequests.Count; i++)
+                    borrowRequests[i].RequestCode = codes[i];
             }
         }
 
-        await _notifier.SubmittedAsync(borrowRequest!.BorrowRequestId, ct);
-        await _changes.BorrowRequestChangedAsync(borrowRequest.BorrowRequestId);
+        foreach (var borrowRequest in borrowRequests)
+        {
+            await _notifier.SubmittedAsync(borrowRequest.BorrowRequestId, ct);
+            await _changes.BorrowRequestChangedAsync(borrowRequest.BorrowRequestId);
+        }
 
         return await GetProjectByIdAsync(projectId, ct);
     }
@@ -806,8 +883,6 @@ public class ProjectService : IProjectService
         var project = await GetProjectForLeaderAsync(projectId, ct);
         if (project.Status != ProjectStatuses.Approved)
             throw new ConflictException("Chỉ nộp bài được khi project đã được duyệt");
-        if (project.GithubUrl == null || project.SlideUrl == null || project.DemoVideoUrl == null)
-            throw new BadRequestException("Cần nhập đủ link GitHub, slide và video demo trước khi nộp");
         if (project.ReportUrl == null)
             throw new BadRequestException("Cần tải file báo cáo PDF trước khi nộp");
         if (project.FinalStatus != null && project.FinalStatus != FinalSubmissionStatuses.Returned)
@@ -817,7 +892,6 @@ public class ProjectService : IProjectService
         var updated = await _uow.Repository<Project>().Query()
             .Where(p => p.ProjectId == projectId
                         && p.Status == ProjectStatuses.Approved
-                        && p.GithubUrl != null && p.SlideUrl != null && p.DemoVideoUrl != null
                         && p.ReportUrl != null
                         && (p.FinalStatus == null || p.FinalStatus == FinalSubmissionStatuses.Returned))
             .ExecuteUpdateAsync(s => s
@@ -932,7 +1006,7 @@ public class ProjectService : IProjectService
                                                                 && tm.Status == TeamMemberStatuses.Accepted)))
             || (p.Status != ProjectStatuses.Draft
                 && ((p.Class != null && p.Class.Instructor != null && p.Class.Instructor.UserId == userId)
-                    || p.BorrowRequests.Any(r => r.BorrowApprovals.Any(a => a.ApproverId == userId)))));
+                    || p.BorrowRequests.Any(r => r.ReviewedBy == userId))));
     }
 
     /// <summary>
@@ -962,6 +1036,15 @@ public class ProjectService : IProjectService
         if (project.FinalStatus != FinalSubmissionStatuses.Pending)
             throw new ConflictException("Bài nộp đã được xử lý hoặc chưa được nộp");
 
+        if (newStatus == FinalSubmissionStatuses.Accepted)
+        {
+            var openRequests = await _uow.Repository<BorrowRequest>().QueryNoTracking()
+                .CountAsync(r => r.ProjectId == projectId && UnreturnedBorrowStatuses.Contains(r.Status), ct);
+            if (openRequests > 0)
+                throw new ConflictException(
+                    $"Nhóm còn {openRequests} đơn mượn chưa trả xong (hoặc chưa nhận đồ). Nhóm cần trả hết linh kiện cho lab trước khi xác nhận bài nộp cuối kỳ");
+        }
+
         var now = DateTime.UtcNow;
         var updated = await _uow.Repository<Project>().Query()
             .Where(p => p.ProjectId == projectId && p.FinalStatus == FinalSubmissionStatuses.Pending)
@@ -973,6 +1056,13 @@ public class ProjectService : IProjectService
                 .SetProperty(p => p.UpdatedAt, now), ct);
         if (updated == 0)
             throw new ConflictException("Bài nộp đã được xử lý");
+
+        var finalAction = newStatus == FinalSubmissionStatuses.Accepted
+            ? AuditActions.ApproveFinal
+            : AuditActions.RejectFinal;
+        await _auditLogger.AddAsync(finalAction, nameof(Project), projectId.ToString(),
+            newValue: new { Status = newStatus, Comment = comment }, ct: ct);
+        await _uow.SaveChangesAsync(ct);
 
         await _projectNotifier.FinalReviewedAsync(projectId, ct);
         await _changes.ProjectChangedAsync(projectId);
@@ -1087,35 +1177,71 @@ public class ProjectService : IProjectService
             .ToList();
     }
 
-    /// <summary>
-    /// The project's lab alone must be able to lend each component now: its stock minus what Approved / Ready requests
-    /// already reserve there (see <see cref="RoomStock"/>). Labs do not pass components to each other, so what the lab
-    /// lacks must go to the self-supplied list instead.
-    /// </summary>
-    private async Task EnsureRoomStockAsync(Guid roomId, List<SubmitLine> lines, CancellationToken ct)
+    private async Task EnsureNoOverdueBorrowAsync(Guid userId, Guid teamId, DateTime now, CancellationToken ct)
     {
-        var ids = lines.Select(l => l.ComponentId).ToList();
-        var availableByRoom = await RoomStock.GetAvailableByRoomAsync(_uow, ids, ct);
-        var available = availableByRoom.GetValueOrDefault(roomId) ?? new Dictionary<Guid, int>();
+        var overdueBefore = now.AddDays(-1);
+        var overdueCode = await _uow.Repository<BorrowRequest>().QueryNoTracking()
+            .Where(r => (r.RequesterId == userId || (r.Project != null && r.Project.TeamId == teamId))
+                        && (r.Status == BorrowRequestStatuses.Overdue
+                            || (r.Status == BorrowRequestStatuses.Borrowing && r.DueDate < overdueBefore)))
+            .OrderBy(r => r.DueDate)
+            .Select(r => r.RequestCode)
+            .FirstOrDefaultAsync(ct);
 
-        var shortages = new List<string>();
-        foreach (var line in lines)
+        if (overdueCode != null)
+            throw new ConflictException(
+                $"Bạn hoặc nhóm đang có đơn mượn quá hạn chưa trả ({overdueCode}), vui lòng hoàn tất trả hoặc xử lý đơn quá hạn trước khi mượn mới");
+    }
+
+    private Task<int> CountSupplementarySubmissionsAsync(Guid projectId, CancellationToken ct)
+        => _uow.Repository<BorrowRequest>().QueryNoTracking()
+            .Where(r => r.ProjectId == projectId
+                        && r.Purpose != null
+                        && r.Purpose.StartsWith(BorrowPurposes.SupplementaryPrefix)
+                        && r.Status != BorrowRequestStatuses.Rejected
+                        && r.Status != BorrowRequestStatuses.Cancelled)
+            .Select(r => r.RequestDate)
+            .Distinct()
+            .CountAsync(ct);
+
+    /// <summary>One request per lab: the lines that lab lends, approved by the class lecturer.</summary>
+    private static BorrowRequest NewBorrowRequest(
+        LabSplit.LabLines lab, string code, Guid userId, Project project, string purpose, DateTime now, DateTime dueDate)
+    {
+        var borrowRequest = new BorrowRequest
         {
-            var left = available.GetValueOrDefault(line.ComponentId);
-            if (left < line.Quantity)
-                shortages.Add($"{line.ComponentName} (cần {line.Quantity}, lab còn {left})");
+            RequestCode = code,
+            RequesterId = userId,
+            ClassId = project.ClassId,
+            ProjectId = project.ProjectId,
+            Purpose = purpose,
+            Status = BorrowRequestStatuses.Pending,
+            RequestDate = now,
+            DueDate = dueDate,
+            RoomId = lab.RoomId,
+        };
+        foreach (var line in lab.Lines)
+        {
+            borrowRequest.BorrowItems.Add(new BorrowItem
+            {
+                ComponentId = line.ComponentId,
+                Quantity = line.Quantity,
+                Status = BorrowItemStatuses.Pending,
+            });
         }
+        return borrowRequest;
+    }
 
-        if (shortages.Count == 0)
-            return;
-
-        var roomCode = await _uow.Repository<LabRoom>().QueryNoTracking()
-            .Where(r => r.RoomId == roomId)
-            .Select(r => r.RoomCode)
-            .FirstAsync(ct);
-        throw new BadRequestException(
-            $"Lab {roomCode} không đủ linh kiện: {string.Join("; ", shortages)}. " +
-            "Các lab không chuyển đồ cho nhau, hãy giảm số lượng hoặc đưa món thiếu vào danh sách tự mua.");
+    /// <summary><paramref name="count"/> codes in a row, one per lab request.</summary>
+    private async Task<List<string>> GenerateRequestCodesAsync(DateTime now, int count, CancellationToken ct)
+    {
+        var first = await GenerateRequestCodeAsync(now, ct);
+        var prefix = first.Substring(0, first.Length - 3);
+        var number = int.Parse(first.Substring(prefix.Length));
+        var codes = new List<string>();
+        for (var i = 0; i < count; i++)
+            codes.Add($"{prefix}{number + i:D3}");
+        return codes;
     }
 
     /// <summary>PM-yyyyMMdd-nnn by Vietnam date: highest number of the day + 1.</summary>

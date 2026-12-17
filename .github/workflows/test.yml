@@ -1,0 +1,77 @@
+name: Tests
+
+on:
+  push:
+    branches: [long, main, dev]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    # Ubuntu 24.04: Playwright does not support the newer ubuntu-latest image yet.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      # System tests drive the web app of release 1.0 in Chromium against the API under test.
+      - uses: actions/checkout@v4
+        with:
+          repository: SmartLabKit/FE
+          ref: 45c4059281ff413f45ef5e78463f17a11fd3d816
+          path: web
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install web app
+        working-directory: web
+        # The lock file of the web release is not in sync with package.json, so npm ci refuses it.
+        run: npm install --no-audit --no-fund
+
+      - name: Restore
+        run: dotnet restore SmartLab.Tests/SmartLab.Tests.csproj
+
+      - name: Build
+        run: dotnet build SmartLab.Tests/SmartLab.Tests.csproj --no-restore
+
+      - name: Install Chromium for Playwright
+        run: pwsh SmartLab.Tests/bin/Debug/net8.0/playwright.ps1 install --with-deps chromium
+
+      # Unit tests, integration tests (real API + PostgreSQL 16 via Testcontainers; Docker is available on the runner)
+      # and system tests (SmartLab.Tests/Ui: the web app in a browser against the same API).
+      - name: Test
+        env:
+          SMARTLAB_WEB_DIR: ${{ github.workspace }}/web
+          UI_ARTIFACTS: ${{ github.workspace }}/TestResults/ui
+        run: >
+          dotnet test SmartLab.Tests/SmartLab.Tests.csproj --no-build
+          --logger "trx;LogFileName=test-results.trx"
+          --logger "console;verbosity=normal"
+          --results-directory TestResults
+          --collect:"XPlat Code Coverage"
+
+      - name: Summary
+        if: always()
+        run: |
+          python3 - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          import glob, xml.etree.ElementTree as ET
+          ns = '{http://microsoft.com/schemas/VisualStudio/TeamTest/2010}'
+          for trx in glob.glob('TestResults/**/*.trx', recursive=True):
+              c = ET.parse(trx).getroot().find(f'.//{ns}Counters')
+              print(f"### Tests: {c.get('total')} total, {c.get('passed')} passed, {c.get('failed')} failed")
+          for cov in glob.glob('TestResults/**/coverage.cobertura.xml', recursive=True):
+              r = ET.parse(cov).getroot()
+              print(f"Line coverage: {float(r.get('line-rate')) * 100:.1f}% ({r.get('lines-covered')}/{r.get('lines-valid')})")
+          EOF
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results
+          path: TestResults

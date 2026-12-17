@@ -18,6 +18,8 @@ namespace SmartLab.BLL.Services.Borrowing;
 /// </summary>
 public class BorrowReminderService : IBorrowReminderService
 {
+    private const int DefaultOverdueStaffAlertDays = 3;
+    private const int DefaultOverdueLecturerAlertDays = 7;
     private static readonly TimeSpan VietnamUtcOffset = TimeSpan.FromHours(7);
     private static readonly int[] ReturnSlipReminderDays = { 7, 3 };
     private static readonly string[] BorrowedStatuses = { BorrowRequestStatuses.Borrowing, BorrowRequestStatuses.Overdue };
@@ -38,14 +40,21 @@ public class BorrowReminderService : IBorrowReminderService
 
     public async Task<int> AnnounceNewlyOverdueAsync(CancellationToken ct = default)
     {
-        // due_date is the start of the last day to return, so a loan is overdue one day after it.
-        var overdueBefore = DateTime.UtcNow.AddDays(-1);
-        var since = overdueBefore.AddDays(-1);
+        var now = DateTime.UtcNow;
+        var overdueBefore = now.AddDays(-1);
 
         var ids = await _uow.Repository<BorrowRequest>().QueryNoTracking()
-            .Where(r => BorrowedStatuses.Contains(r.Status) && r.DueDate >= since && r.DueDate < overdueBefore)
+            .Where(r => r.Status == BorrowRequestStatuses.Borrowing && r.DueDate < overdueBefore)
             .Select(r => r.BorrowRequestId)
             .ToListAsync(ct);
+
+        if (ids.Count == 0)
+            return 0;
+
+        await _uow.Repository<BorrowRequest>().Query()
+            .Where(r => ids.Contains(r.BorrowRequestId) && r.Status == BorrowRequestStatuses.Borrowing)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(r => r.Status, BorrowRequestStatuses.Overdue), ct);
 
         foreach (var id in ids)
             await _changes.BorrowRequestChangedAsync(id);
@@ -71,6 +80,11 @@ public class BorrowReminderService : IBorrowReminderService
         if (!await ClaimTodayAsync(today, ct))
             return 0;
 
+        var staffAlertDays = await GetPositiveIntSettingAsync(
+            SystemSettingKeys.BorrowOverdueStaffAlertDays, DefaultOverdueStaffAlertDays, ct);
+        var lecturerAlertDays = await GetPositiveIntSettingAsync(
+            SystemSettingKeys.BorrowOverdueLecturerAlertDays, DefaultOverdueLecturerAlertDays, ct);
+
         var dueBefore = DateTime.SpecifyKind(today.AddDays(ReturnSlipReminderDays.Max() + 1) - VietnamUtcOffset, DateTimeKind.Utc);
         var requests = await _uow.Repository<BorrowRequest>().QueryNoTracking()
             .Where(r => BorrowedStatuses.Contains(r.Status) && r.DueDate < dueBefore)
@@ -94,10 +108,30 @@ public class BorrowReminderService : IBorrowReminderService
                 await _notifier.DueSoonAsync(request.BorrowRequestId, ct);
                 sent++;
             }
-            else if (IsOverdueReminderDay(daysOverdue))
+            else if (daysOverdue == 0)
             {
-                await _notifier.OverdueAsync(request.BorrowRequestId, daysOverdue, ct);
+                await _notifier.DueTodayAsync(request.BorrowRequestId, ct);
                 sent++;
+            }
+            else
+            {
+                if (IsOverdueReminderDay(daysOverdue))
+                {
+                    await _notifier.OverdueAsync(request.BorrowRequestId, daysOverdue, ct);
+                    sent++;
+                }
+
+                if (IsEscalationDay(daysOverdue, staffAlertDays))
+                {
+                    await _notifier.OverdueStaffAlertAsync(request.BorrowRequestId, daysOverdue, ct);
+                    sent++;
+                }
+
+                if (IsEscalationDay(daysOverdue, lecturerAlertDays))
+                {
+                    await _notifier.OverdueLecturerAlertAsync(request.BorrowRequestId, daysOverdue, ct);
+                    sent++;
+                }
             }
         }
 
@@ -142,7 +176,7 @@ public class BorrowReminderService : IBorrowReminderService
         return slipIds.Count;
     }
 
-    private static bool IsOverdueReminderDay(int daysOverdue)
+    internal static bool IsOverdueReminderDay(int daysOverdue)
     {
         if (daysOverdue < 1)
             return false;
@@ -150,6 +184,23 @@ public class BorrowReminderService : IBorrowReminderService
             return true;
 
         return daysOverdue % 7 == 0;
+    }
+
+    internal static bool IsEscalationDay(int daysOverdue, int startDay)
+    {
+        if (startDay < 1 || daysOverdue < startDay)
+            return false;
+
+        return daysOverdue == startDay || (daysOverdue - startDay) % 7 == 0;
+    }
+
+    private async Task<int> GetPositiveIntSettingAsync(string key, int fallback, CancellationToken ct)
+    {
+        var configured = await SystemSettingValues.GetIntAsync(_uow, key, ct);
+        if (configured == null || configured < 1)
+            return fallback;
+
+        return configured.Value;
     }
 
     /// <summary>True when this call won today's run: the setting moved to today, or the row did not exist yet.</summary>

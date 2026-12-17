@@ -38,16 +38,6 @@ public class ReturnSlipsController : ControllerBase
             ApiResponse<ReturnSlipDetailResponse>.Ok(result, "Đã gửi phiếu trả, chờ lab duyệt"));
     }
 
-    /// <summary>Phiếu trả của tôi: đơn mình gửi và đơn của nhóm mình. Mới nhất lên trước.</summary>
-    [HttpGet("my")]
-    [ProducesResponseType(typeof(ApiResponse<PagedResult<ReturnSlipResponse>>), StatusCodes.Status200OK)]
-    public async Task<IActionResult> GetMySlips(
-        [FromQuery] ReturnSlipQueryParams query, [FromQuery] PageParams paging, CancellationToken ct)
-    {
-        var result = await _returnSlipService.GetMySlipsAsync(query, paging, ct);
-        return Ok(ApiResponse<PagedResult<ReturnSlipResponse>>.Ok(result));
-    }
-
     /// <summary>
     /// Danh sách phiếu trả cho nhân viên lab: đơn thuộc lab mình phụ trách (Admin thấy tất cả). Mới nhất lên trước.
     /// Lọc theo trạng thái, đơn mượn, lab, ngày hẹn; tìm theo mã phiếu, mã đơn, tên hoặc MSSV người mượn, tên project.

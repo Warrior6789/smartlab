@@ -50,34 +50,6 @@ public class ChangeBroadcaster : IChangeBroadcaster
         }
     }
 
-    public async Task BorrowExtensionChangedAsync(Guid extensionId)
-    {
-        Guid? borrowRequestId = null;
-        try
-        {
-            borrowRequestId = await _uow.Repository<BorrowExtension>().QueryNoTracking()
-                .Where(e => e.ExtensionId == extensionId)
-                .Select(e => (Guid?)e.BorrowRequestId)
-                .FirstOrDefaultAsync();
-            if (borrowRequestId == null)
-                return;
-
-            var request = await LoadRequestAsync(borrowRequestId.Value);
-            if (request == null)
-                return;
-
-            var userIds = await RequestUserIdsAsync(request);
-            await PushAsync(userIds, StaffPermissions, RealtimeEntities.BorrowExtension, extensionId);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Could not broadcast change of borrow extension {ExtensionId}", extensionId);
-        }
-
-        if (borrowRequestId != null)
-            await BorrowRequestChangedAsync(borrowRequestId.Value);
-    }
-
     public async Task ProjectChangedAsync(Guid projectId)
     {
         try
@@ -171,7 +143,7 @@ public class ChangeBroadcaster : IChangeBroadcaster
         public Guid RequesterId { get; set; }
         public Guid? ProjectId { get; set; }
         public Guid? LecturerUserId { get; set; }
-        public List<Guid> ApproverIds { get; set; } = new();
+        public Guid? ReviewerId { get; set; }
     }
 
     private Task<RequestRecipients?> LoadRequestAsync(Guid borrowRequestId)
@@ -182,14 +154,15 @@ public class ChangeBroadcaster : IChangeBroadcaster
                 RequesterId = r.RequesterId,
                 ProjectId = r.ProjectId,
                 LecturerUserId = r.Class != null && r.Class.Instructor != null ? r.Class.Instructor.UserId : null,
-                ApproverIds = r.BorrowApprovals.Select(a => a.ApproverId).ToList(),
+                ReviewerId = r.ReviewedBy,
             })
             .FirstOrDefaultAsync();
 
     private async Task<HashSet<Guid>> RequestUserIdsAsync(RequestRecipients request)
     {
-        var userIds = new HashSet<Guid>(request.ApproverIds);
-        userIds.Add(request.RequesterId);
+        var userIds = new HashSet<Guid> { request.RequesterId };
+        if (request.ReviewerId != null)
+            userIds.Add(request.ReviewerId.Value);
         if (request.LecturerUserId != null)
             userIds.Add(request.LecturerUserId.Value);
 
@@ -208,7 +181,7 @@ public class ChangeBroadcaster : IChangeBroadcaster
                 p.OwnerId,
                 LecturerUserId = p.Class != null && p.Class.Instructor != null ? p.Class.Instructor.UserId : (Guid?)null,
                 MemberIds = p.Team != null ? p.Team.TeamMembers.Select(m => m.Student.UserId).ToList() : new List<Guid>(),
-                ApproverIds = p.BorrowRequests.SelectMany(r => r.BorrowApprovals).Select(a => a.ApproverId).ToList(),
+                ReviewerIds = p.BorrowRequests.Where(r => r.ReviewedBy != null).Select(r => r.ReviewedBy!.Value).ToList(),
             })
             .FirstOrDefaultAsync();
 
@@ -218,7 +191,7 @@ public class ChangeBroadcaster : IChangeBroadcaster
 
         userIds.Add(project.OwnerId);
         userIds.UnionWith(project.MemberIds);
-        userIds.UnionWith(project.ApproverIds);
+        userIds.UnionWith(project.ReviewerIds);
         if (project.LecturerUserId != null)
             userIds.Add(project.LecturerUserId.Value);
 

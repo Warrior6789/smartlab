@@ -13,8 +13,11 @@ builder.Services.AddSmartLabSwagger();
 builder.Services.AddSmartLabRateLimiting();
 builder.Services.AddSmartLabCors(builder.Configuration);
 builder.Services.AddSmartLabRealtime();
+builder.Services.AddSmartLabForwardedHeaders();
 
 var app = builder.Build();
+
+app.UseForwardedHeaders();
 
 app.UseMiddleware<ExceptionMiddleware>();
 app.UseSmartLabStatusCodePages();
@@ -33,3 +36,5 @@ app.MapSmartLabHubs();
 app.MapSmartLabHealthChecks();
 
 app.Run();
+
+public partial class Program { }

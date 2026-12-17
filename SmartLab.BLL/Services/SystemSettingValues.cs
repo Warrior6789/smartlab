@@ -20,14 +20,4 @@ internal static class SystemSettingValues
 
         return number;
     }
-
-    /// <summary>A positive whole number; 400 telling the user to contact Admin when it is missing or invalid.</summary>
-    public static async Task<int> GetPositiveIntAsync(IUnitOfWork uow, string key, string settingName, CancellationToken ct)
-    {
-        var number = await GetIntAsync(uow, key, ct);
-        if (number == null || number <= 0)
-            throw new BadRequestException($"Chưa cấu hình {settingName}, vui lòng báo Admin");
-
-        return number.Value;
-    }
 }

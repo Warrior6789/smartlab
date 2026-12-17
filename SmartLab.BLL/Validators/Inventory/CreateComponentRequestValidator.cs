@@ -38,7 +38,7 @@ public class CreateComponentRequestValidator : AbstractValidator<CreateComponent
             .Cascade(CascadeMode.Stop)
             .NotEmpty().WithMessage("Loại linh kiện là bắt buộc")
             .Must(t => ComponentTrackingTypes.All.Contains(t.Trim().ToUpper()))
-            .WithMessage("Loại linh kiện phải là CONSUMABLE, REUSABLE hoặc HIGH_VALUE");
+            .WithMessage("Loại linh kiện phải là Tiêu hao, Tái sử dụng hoặc Giá trị cao");
 
         RuleFor(x => x.Unit)
             .MaximumLength(20).WithMessage("Đơn vị tính tối đa 20 ký tự");
@@ -47,6 +47,10 @@ public class CreateComponentRequestValidator : AbstractValidator<CreateComponent
             .Cascade(CascadeMode.Stop)
             .NotNull().WithMessage("Tồn kho tối thiểu là bắt buộc, nhập 0 nếu không cần giữ sẵn")
             .GreaterThanOrEqualTo(0).WithMessage("Tồn kho tối thiểu không được âm");
+
+        RuleFor(x => x.RoomIds)
+            .NotNull().WithMessage("Danh sách lab không hợp lệ")
+            .Must(ids => ids.All(id => id != Guid.Empty)).WithMessage("Có lab không hợp lệ");
 
         RuleFor(x => x.Specs)
             .Cascade(CascadeMode.Stop)

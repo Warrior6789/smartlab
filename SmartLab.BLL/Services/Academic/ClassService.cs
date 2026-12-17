@@ -1,3 +1,4 @@
+﻿using SmartLab.BLL.Interfaces.Notifications;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using SmartLab.BLL.Common.Exceptions;
@@ -5,6 +6,7 @@ using SmartLab.BLL.Constants;
 using SmartLab.BLL.DTOs.ClassSetupDTO;
 using SmartLab.BLL.External.CurrentUser;
 using SmartLab.BLL.Interfaces.Academic;
+using SmartLab.BLL.Interfaces.AuditLogs;
 using SmartLab.BLL.Interfaces.Borrowing;
 using SmartLab.BLL.Mappings.Academic;
 using SmartLab.DAL.Entities;
@@ -17,15 +19,20 @@ public class ClassService : IClassService
     private readonly IUnitOfWork _uow;
     private readonly ICurrentUserService _currentUser;
     private readonly IBorrowNotifier _borrowNotifier;
+    private readonly INotificationSender _notifications;
+    private readonly IAuditLogger _auditLogger;
 
-    public ClassService(IUnitOfWork uow, ICurrentUserService currentUser, IBorrowNotifier borrowNotifier)
+    public ClassService(
+        IUnitOfWork uow, ICurrentUserService currentUser, IBorrowNotifier borrowNotifier, INotificationSender notifications,
+        IAuditLogger auditLogger)
     {
         _uow = uow;
         _currentUser = currentUser;
         _borrowNotifier = borrowNotifier;
+        _notifications = notifications;
+        _auditLogger = auditLogger;
     }
 
-    // Query helper — luôn include đủ để mapping
     private IQueryable<Class> QueryWithIncludes(bool tracking = false)
     {
         var repo = _uow.Repository<Class>();
@@ -40,18 +47,26 @@ public class ClassService : IClassService
 
     public async Task<ClassResponse> CreateAsync(CreateClassRequest request, CancellationToken ct = default)
     {
-        // Validate foreign keys tồn tại
-        var courseExists = await _uow.Repository<Course>().QueryNoTracking()
-            .AnyAsync(c => c.CourseId == request.CourseId, ct);
-        if (!courseExists)
+        var courseCode = await _uow.Repository<Course>().QueryNoTracking()
+            .Where(c => c.CourseId == request.CourseId)
+            .Select(c => c.CourseCode)
+            .FirstOrDefaultAsync(ct);
+        if (courseCode == null)
             throw new NotFoundException("Môn học", request.CourseId);
 
-        var semesterExists = await _uow.Repository<Semester>().QueryNoTracking()
-            .AnyAsync(s => s.SemesterId == request.SemesterId, ct);
-        if (!semesterExists)
+        var semesterCode = await _uow.Repository<Semester>().QueryNoTracking()
+            .Where(s => s.SemesterId == request.SemesterId)
+            .Select(s => s.SemesterCode)
+            .FirstOrDefaultAsync(ct);
+        if (semesterCode == null)
             throw new NotFoundException("Kỳ học", request.SemesterId);
 
-        // Lỗi 7: kiểm tra InstructorId tồn tại (giống UpdateAsync)
+        var classCode = request.ClassCode?.Trim() ?? string.Empty;
+        if (classCode.Length == 0)
+            classCode = await NextClassCodeAsync(request.SemesterId, courseCode, semesterCode, ct);
+        else
+            EnsureCodeMatchesCourse(classCode, courseCode);
+
         if (request.InstructorId.HasValue)
         {
             var instructorExists = await _uow.Repository<InstructorProfile>().QueryNoTracking()
@@ -60,12 +75,11 @@ public class ClassService : IClassService
                 throw new NotFoundException("Giảng viên", request.InstructorId.Value);
         }
 
-        // Check trùng ClassCode trong cùng semester
         var duplicate = await _uow.Repository<Class>().QueryNoTracking()
             .AnyAsync(c => c.SemesterId == request.SemesterId
-                        && c.ClassCode == request.ClassCode.Trim(), ct);
+                        && c.ClassCode.ToUpper() == classCode.ToUpper(), ct);
         if (duplicate)
-            throw new ConflictException($"Mã lớp '{request.ClassCode}' đã tồn tại trong kỳ học này.");
+            throw new ConflictException($"Mã lớp '{classCode}' đã tồn tại trong kỳ học này.");
 
         int maxStudents;
         if (request.MaxStudents.HasValue)
@@ -80,7 +94,7 @@ public class ClassService : IClassService
 
         var entity = new Class
         {
-            ClassCode = request.ClassCode.Trim(),
+            ClassCode = classCode,
             CourseId = request.CourseId,
             SemesterId = request.SemesterId,
             InstructorId = request.InstructorId,
@@ -89,7 +103,8 @@ public class ClassService : IClassService
         };
 
         await _uow.Repository<Class>().AddAsync(entity, ct);
-        // Lỗi 8: bắt race condition unique violation
+        await _auditLogger.AddAsync(AuditActions.CreateClass, nameof(Class), entity.ClassId.ToString(),
+            newValue: new { entity.ClassCode, CourseCode = courseCode, SemesterCode = semesterCode, entity.MaxStudents }, ct: ct);
         try
         {
             await _uow.SaveChangesAsync(ct);
@@ -97,10 +112,11 @@ public class ClassService : IClassService
         catch (Microsoft.EntityFrameworkCore.DbUpdateException ex)
             when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
         {
-            throw new ConflictException($"Mã lớp '{request.ClassCode}' đã tồn tại trong kỳ học này.");
+            throw new ConflictException($"Mã lớp '{classCode}' đã tồn tại trong kỳ học này.");
         }
 
-        // Reload với include để mapping đầy đủ
+        await ClassLecturerNotice.SendAsync(_uow, _notifications, entity.ClassId, null, entity.InstructorId, ct);
+
         var created = await QueryWithIncludes()
             .FirstAsync(c => c.ClassId == entity.ClassId, ct);
         return ClassSetupMappings.ToResponse(created);
@@ -152,7 +168,6 @@ public class ClassService : IClassService
             .FirstOrDefaultAsync(ct)
             ?? throw new NotFoundException("Lớp học", classId);
 
-        // The lecturer of this class, or an academic manager (Admin); other lecturers may not see it.
         if (cls.InstructorUserId != userId && !_currentUser.HasPermission(PermissionCodes.AcademicManage))
             throw new ForbiddenException("Bạn chỉ xem được danh sách sinh viên của lớp mình phụ trách");
 
@@ -218,11 +233,35 @@ public class ClassService : IClassService
             .FirstOrDefaultAsync(c => c.ClassId == id, ct)
             ?? throw new NotFoundException("Lớp học", id);
 
-        // Lỗi 9a: kiểm tra CourseId mới tồn tại
-        var courseExists = await _uow.Repository<Course>().QueryNoTracking()
-            .AnyAsync(c => c.CourseId == request.CourseId, ct);
-        if (!courseExists)
+        var courseCode = await _uow.Repository<Course>().QueryNoTracking()
+            .Where(c => c.CourseId == request.CourseId)
+            .Select(c => c.CourseCode)
+            .FirstOrDefaultAsync(ct);
+        if (courseCode == null)
             throw new NotFoundException("Môn học", request.CourseId);
+
+        var newCode = request.ClassCode.Trim();
+        var courseChanged = request.CourseId != entity.CourseId;
+        if (courseChanged)
+        {
+            var hasTeams = await _uow.Repository<Team>().QueryNoTracking().AnyAsync(t => t.ClassId == id, ct);
+            var hasBorrows = await _uow.Repository<BorrowRequest>().QueryNoTracking().AnyAsync(r => r.ClassId == id, ct);
+            if (hasTeams || hasBorrows)
+                throw new ConflictException(
+                    "Lớp đã có nhóm hoặc đơn mượn nên không đổi môn được (đổi môn là đổi phòng lab của lớp). Hãy tạo lớp mới cho môn kia.");
+        }
+
+        if (courseChanged || !string.Equals(newCode, entity.ClassCode, StringComparison.OrdinalIgnoreCase))
+            EnsureCodeMatchesCourse(newCode, courseCode);
+
+        if (!string.Equals(newCode, entity.ClassCode, StringComparison.OrdinalIgnoreCase))
+        {
+            var duplicate = await _uow.Repository<Class>().QueryNoTracking()
+                .AnyAsync(c => c.SemesterId == entity.SemesterId && c.ClassId != id
+                               && c.ClassCode.ToUpper() == newCode.ToUpper(), ct);
+            if (duplicate)
+                throw new ConflictException($"Mã lớp '{newCode}' đã tồn tại trong kỳ học này.");
+        }
 
         Guid? lecturerUserId = null;
         if (request.InstructorId.HasValue)
@@ -232,9 +271,11 @@ public class ClassService : IClassService
                                  .Select(i => (Guid?)i.UserId)
                                  .FirstOrDefaultAsync(ct)
                              ?? throw new NotFoundException("Giảng viên", request.InstructorId.Value);
+
+            if (entity.InstructorId.HasValue && request.InstructorId != entity.InstructorId)
+                await ClassLecturerRules.EnsureCanReplaceAsync(_uow, id, ct);
         }
 
-        // Lỗi 9b: không được hạ MaxStudents xuống dưới số SV đang học
         var studying = entity.ClassStudents.Count(cs => cs.Status == ClassStudentStatuses.Studying);
         if (request.MaxStudents < studying)
             throw new BadRequestException($"Lớp đang có {studying} sinh viên đang học, sĩ số tối đa không được nhỏ hơn.");
@@ -242,23 +283,30 @@ public class ClassService : IClassService
         if (request.MaxStudents != entity.MaxStudents)
             await ClassSizeRules.EnsureWithinLimitAsync(_uow, request.MaxStudents, ct);
 
-        entity.ClassCode = request.ClassCode.Trim();
-        entity.CourseId = request.CourseId;          // Lỗi 9a: bổ sung dòng bị thiếu
+        var oldValue = new { entity.ClassCode, CourseCode = entity.Course.CourseCode, entity.MaxStudents, entity.InstructorId };
+        entity.ClassCode = newCode;
+        entity.CourseId = request.CourseId;
         entity.MaxStudents = request.MaxStudents;
+        var previousInstructorId = entity.InstructorId;
         if (request.InstructorId.HasValue)
             entity.InstructorId = request.InstructorId;
+
+        await _auditLogger.AddAsync(AuditActions.UpdateClass, nameof(Class), entity.ClassId.ToString(),
+            oldValue: oldValue,
+            newValue: new { entity.ClassCode, CourseCode = courseCode, entity.MaxStudents, entity.InstructorId }, ct: ct);
 
         var movedRequestIds = new List<Guid>();
         await using (var tx = await _uow.BeginTransactionAsync(ct))
         {
             await _uow.SaveChangesAsync(ct);
-            if (lecturerUserId.HasValue)
-                movedRequestIds = await PendingApprovals.MoveToLecturerAsync(_uow, id, lecturerUserId.Value, ct);
+            if (entity.InstructorId != previousInstructorId)
+                movedRequestIds = await PendingApprovals.WaitingInClassAsync(_uow, id, ct);
             await tx.CommitAsync(ct);
         }
 
         foreach (var requestId in movedRequestIds)
             await _borrowNotifier.SubmittedAsync(requestId, ct);
+        await ClassLecturerNotice.SendAsync(_uow, _notifications, id, previousInstructorId, entity.InstructorId, ct);
 
         return ClassSetupMappings.ToResponse(entity);
     }
@@ -276,4 +324,27 @@ public class ClassService : IClassService
         _uow.Repository<Class>().Remove(entity);
         await _uow.SaveChangesAsync(ct);
     }
-}
+
+    /// <summary>A class code starts with its course code (IOT201_FA26_01), so the list of classes reads right.</summary>
+    private static void EnsureCodeMatchesCourse(string classCode, string courseCode)
+    {
+        if (!classCode.StartsWith(courseCode, StringComparison.OrdinalIgnoreCase))
+            throw new BadRequestException($"Mã lớp phải bắt đầu bằng mã môn {courseCode} (ví dụ {courseCode}_FA26_01).");
+    }
+
+    /// <summary>Next free code COURSE_SEMESTER_NN in the semester, e.g. IOT201_FA26_01, IOT201_FA26_02.</summary>
+    private async Task<string> NextClassCodeAsync(Guid semesterId, string courseCode, string semesterCode, CancellationToken ct)
+    {
+        var prefix = $"{courseCode}_{semesterCode}_".ToUpper();
+        var used = await _uow.Repository<Class>().QueryNoTracking()
+            .Where(c => c.SemesterId == semesterId && c.ClassCode.ToUpper().StartsWith(prefix))
+            .Select(c => c.ClassCode)
+            .ToListAsync(ct);
+
+        var taken = new HashSet<string>(used.Select(c => c.ToUpper()));
+        var number = 1;
+        while (taken.Contains($"{prefix}{number:D2}"))
+            number++;
+        return $"{prefix}{number:D2}";
+    }
+}

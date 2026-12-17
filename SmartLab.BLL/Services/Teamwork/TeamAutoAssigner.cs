@@ -3,9 +3,10 @@ namespace SmartLab.BLL.Services.Teamwork;
 /// <summary>
 /// Pure placement plan for students without a team. Order:
 /// 1. Teams below the minimum get students until they reach it, the fullest team first so as many as possible are completed.
-/// 2. The rest form new teams whose sizes are within [min, max] and as even as possible.
-/// 3. When the rest cannot be split that way, students go one by one into teams that still have room (smallest first);
-///    when there is no room left, beyond the maximum (needs confirmation).
+/// 2. The rest goes into as few teams as possible: the room left in existing teams plus the fewest new teams that hold
+///    everyone. Students are handed out one by one to the smallest team, so sizes end up even and as full as possible
+///    (30 students, 3–5 → 5+5+5+5+5+5). A new team is only made when it reaches the minimum and no team goes over the
+///    maximum, so some students may stay without a team for the lecturer (10 students, 4–4 → 4+4, 2 left).
 /// 4. Teams that are still below the minimum are merged whole, so friends stay together: first with each other, then into
 ///    a team that has room for all of them. A team that fits nowhere is left to the lecturer with a warning.
 /// 5. Students placed here (never the members who chose their team) are moved from bigger to smaller teams while that
@@ -24,7 +25,9 @@ internal static class TeamAutoAssigner
         /// <summary>Team that is dissolved → team its members join.</summary>
         public Dictionary<Guid, Guid> Merges { get; } = new();
 
-        public bool ExceedsMax { get; set; }
+        /// <summary>Students left without a team: too few for another team of min members and every team is full.</summary>
+        public List<Guid> Unplaced { get; } = new();
+
         public List<string> Warnings { get; } = new();
     }
 
@@ -50,36 +53,70 @@ internal static class TeamAutoAssigner
                 Place(team.TeamId);
         }
 
-        while (pool.Count > 0 && !TeamSizePlanner.CanSplit(pool.Count, min, max))
+        var newTeams = NewTeamCount(pool.Count, counts.Values.Sum(c => Math.Max(0, max - c)), min, max);
+        var groups = counts.Keys.Select(id => (TeamId: (Guid?)id, Members: (List<Guid>?)null)).ToList();
+        for (var i = 0; i < newTeams; i++)
         {
-            var withRoom = counts.Where(c => c.Value < max).OrderBy(c => c.Value).Select(c => (Guid?)c.Key).FirstOrDefault();
-            if (withRoom is null)
+            var members = new List<Guid>();
+            plan.NewTeams.Add(members);
+            groups.Add((null, members));
+        }
+
+        int SizeOf((Guid? TeamId, List<Guid>? Members) group)
+        {
+            if (group.TeamId is { } id)
+                return counts[id];
+            return group.Members!.Count;
+        }
+
+        while (pool.Count > 0)
+        {
+            var open = groups.Where(g => SizeOf(g) < max).ToList();
+            if (open.Count == 0)
                 break;
-            Place(withRoom.Value);
+
+            var smallest = open.OrderBy(SizeOf).First();
+            if (smallest.TeamId is { } teamId)
+                Place(teamId);
+            else
+                smallest.Members!.Add(pool.Dequeue());
         }
 
-        if (pool.Count > 0 && !TeamSizePlanner.CanSplit(pool.Count, min, max) && counts.Count > 0)
+        plan.Unplaced.AddRange(pool);
+        if (plan.Unplaced.Count > 0)
         {
-            while (pool.Count > 0 && !TeamSizePlanner.CanSplit(pool.Count, min, max))
-                Place(counts.OrderBy(c => c.Value).First().Key);
-            plan.ExceedsMax = true;
-            plan.Warnings.Add($"Không còn chỗ, một số nhóm sẽ vượt quá {max} thành viên");
-        }
-
-        if (pool.Count > 0)
-        {
-            foreach (var size in TeamSizePlanner.EvenSizes(pool.Count, max))
-                plan.NewTeams.Add(Enumerable.Range(0, size).Select(_ => pool.Dequeue()).ToList());
-            if (plan.NewTeams.Any(t => t.Count < min))
-                plan.Warnings.Add($"Không đủ sinh viên, có nhóm mới ít hơn {min} thành viên tối thiểu");
+            var full = "";
+            if (groups.Count > 0)
+                full = $", các nhóm đã đủ {max} người";
+            plan.Warnings.Add(
+                $"Còn {plan.Unplaced.Count} sinh viên chưa có nhóm (không đủ {min} người để lập thêm nhóm{full}). " +
+                "Giảng viên tự xếp các bạn này hoặc tăng số thành viên tối đa");
         }
 
         MergeSmallTeams(plan, teams, counts, min, max);
-        Balance(plan, counts);
+        Balance(plan, counts, min);
         return plan;
     }
 
-    private static void Balance(Plan plan, Dictionary<Guid, int> counts)
+    /// <summary>
+    /// Fewest new teams that, together with the room left in the existing teams, hold everyone, so teams end up as full
+    /// as possible (30 students, 3–5 → six teams of 5, not eight of 3–4). Each new team must reach min, so never more than
+    /// students / min new teams; who does not fit then stays without a team.
+    /// </summary>
+    private static int NewTeamCount(int students, int room, int min, int max)
+    {
+        var most = students / min;
+        for (var k = 0; k <= most; k++)
+        {
+            if (students <= room + k * max)
+                return k;
+        }
+
+        return most;
+    }
+
+    /// <summary>Moves placed students from bigger to smaller teams, never taking a team below the minimum.</summary>
+    private static void Balance(Plan plan, Dictionary<Guid, int> counts, int min)
     {
         while (true)
         {
@@ -92,7 +129,7 @@ internal static class TeamAutoAssigner
             if (biggest.Placed == null)
                 return;
             var smallest = groups.OrderBy(g => g.Size).First();
-            if (biggest.Size - smallest.Size < 2)
+            if (biggest.Size - smallest.Size < 2 || biggest.Size - 1 < min)
                 return;
 
             var student = biggest.Placed[^1];

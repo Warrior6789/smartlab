@@ -20,7 +20,7 @@ public class ReportsController : ControllerBase
         _reportService = reportService;
     }
 
-    /// <summary>Tồn kho theo linh kiện: sẵn sàng, đang mượn, mất/thanh lý (Admin, quản lý kho; LabStaff chỉ lab mình phụ trách).</summary>
+    /// <summary>Tồn kho theo linh kiện: sẵn sàng, đang mượn, mất/thanh lý (chỉ Admin, quản lý kho).</summary>
     [HttpGet("inventory/stock-summary")]
     [ProducesResponseType(typeof(ApiResponse<PagedResult<StockSummaryResponse>>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status403Forbidden)]
@@ -31,7 +31,7 @@ public class ReportsController : ControllerBase
         return Ok(ApiResponse<PagedResult<StockSummaryResponse>>.Ok(result));
     }
 
-    /// <summary>Linh kiện dưới mức tồn tối thiểu, số còn thiếu và giá nhập gần nhất (LabStaff không thấy giá), thiếu nhiều nhất trước.</summary>
+    /// <summary>Linh kiện dưới mức tồn tối thiểu, số còn thiếu và giá nhập gần nhất, thiếu nhiều nhất trước (chỉ Admin, quản lý kho).</summary>
     [HttpGet("inventory/low-stock")]
     [ProducesResponseType(typeof(ApiResponse<PagedResult<LowStockResponse>>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status403Forbidden)]
@@ -42,7 +42,7 @@ public class ReportsController : ControllerBase
         return Ok(ApiResponse<PagedResult<LowStockResponse>>.Ok(result));
     }
 
-    /// <summary>Thẻ kho của 1 linh kiện trong kỳ: tồn đầu, nhập/xuất theo loại giao dịch (chuyển tủ trong cùng phạm vi và phiếu nhập đã hủy không tính), tồn cuối (mặc định 30 ngày gần nhất, tối đa 366 ngày).</summary>
+    /// <summary>Thẻ kho của 1 linh kiện trong kỳ: tồn đầu, nhập/xuất theo loại giao dịch (chuyển tủ trong cùng phạm vi và phiếu nhập đã hủy không tính), tồn cuối (mặc định 30 ngày gần nhất, tối đa 366 ngày; chỉ Admin, quản lý kho).</summary>
     [HttpGet("inventory/movements")]
     [ProducesResponseType(typeof(ApiResponse<StockMovementResponse>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status400BadRequest)]
@@ -52,6 +52,18 @@ public class ReportsController : ControllerBase
     {
         var result = await _reportService.GetStockMovementsAsync(query, ct);
         return Ok(ApiResponse<StockMovementResponse>.Ok(result));
+    }
+
+    /// <summary>Báo cáo Xuất - Nhập - Tồn kho theo kỳ (tồn đầu kỳ, nhập, xuất, tồn cuối kỳ và giá trị).</summary>
+    [HttpGet("inventory/in-out-balance")]
+    [ProducesResponseType(typeof(ApiResponse<InOutBalanceReportResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> GetInOutBalance(
+        [FromQuery] InOutBalanceQueryParams query, [FromQuery] PageParams paging, CancellationToken ct)
+    {
+        var result = await _reportService.GetInOutBalanceAsync(query, paging, ct);
+        return Ok(ApiResponse<InOutBalanceReportResponse>.Ok(result));
     }
 
     /// <summary>Giá trị kho hiện tại: con theo giá mua, vật tư tiêu hao theo giá nhập gần nhất; gom theo danh mục và theo lab (chỉ Admin, quản lý kho).</summary>
@@ -86,7 +98,7 @@ public class ReportsController : ControllerBase
         return Ok(ApiResponse<LossReportResponse>.Ok(result));
     }
 
-    /// <summary>Thiết bị giá trị cao sắp hết bảo hành trong days ngày tới (mặc định 30), hết sớm nhất trước.</summary>
+    /// <summary>Thiết bị giá trị cao sắp hết bảo hành trong days ngày tới (mặc định 30), hết sớm nhất trước (chỉ Admin, quản lý kho).</summary>
     [HttpGet("inventory/warranty-expiring")]
     [ProducesResponseType(typeof(ApiResponse<PagedResult<WarrantyExpiringResponse>>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status400BadRequest)]
@@ -173,5 +185,41 @@ public class ReportsController : ControllerBase
     {
         var result = await _reportService.GetDashboardAsync(ct);
         return Ok(ApiResponse<DashboardResponse>.Ok(result));
+    }
+
+    /// <summary>Xuất báo cáo tồn kho ra Excel (.xlsx).</summary>
+    [HttpGet("inventory/stock-summary/export")]
+    [Produces("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")]
+    public async Task<IActionResult> ExportStockSummary([FromQuery] StockSummaryQueryParams query, CancellationToken ct)
+    {
+        var file = await _reportService.ExportStockSummaryAsync(query, ct);
+        return File(file.Content, file.ContentType, file.FileName);
+    }
+
+    /// <summary>Xuất báo cáo Xuất - Nhập - Tồn kho ra Excel (.xlsx).</summary>
+    [HttpGet("inventory/in-out-balance/export")]
+    [Produces("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")]
+    public async Task<IActionResult> ExportInOutBalance([FromQuery] InOutBalanceQueryParams query, CancellationToken ct)
+    {
+        var file = await _reportService.ExportInOutBalanceAsync(query, ct);
+        return File(file.Content, file.ContentType, file.FileName);
+    }
+
+    /// <summary>Xuất báo cáo hao hụt - mất - thanh lý ra Excel (.xlsx).</summary>
+    [HttpGet("inventory/losses/export")]
+    [Produces("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")]
+    public async Task<IActionResult> ExportLosses([FromQuery] ReportPeriodQueryParams query, CancellationToken ct)
+    {
+        var file = await _reportService.ExportLossesAsync(query, ct);
+        return File(file.Content, file.ContentType, file.FileName);
+    }
+
+    /// <summary>Xuất danh sách đơn mượn quá hạn ra Excel (.xlsx).</summary>
+    [HttpGet("borrowing/overdue/export")]
+    [Produces("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")]
+    public async Task<IActionResult> ExportOverdueBorrows([FromQuery] OverdueBorrowQueryParams query, CancellationToken ct)
+    {
+        var file = await _reportService.ExportOverdueBorrowsAsync(query, ct);
+        return File(file.Content, file.ContentType, file.FileName);
     }
 }

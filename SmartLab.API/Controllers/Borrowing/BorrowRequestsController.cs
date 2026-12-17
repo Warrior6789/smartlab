@@ -30,6 +30,17 @@ public class BorrowRequestsController : ControllerBase
         return Ok(ApiResponse<PagedResult<BorrowRequestResponse>>.Ok(result));
     }
 
+    /// <summary>Đơn mượn của các lớp giảng viên phụ trách (Admin thấy tất cả), chỉ để theo dõi. Lọc như danh sách của lab.</summary>
+    [HttpGet("teaching")]
+    [Authorize(Roles = RoleNames.Lecturer + "," + RoleNames.Admin)]
+    [ProducesResponseType(typeof(ApiResponse<PagedResult<BorrowRequestResponse>>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetTeachingRequests(
+        [FromQuery] BorrowRequestQueryParams query, [FromQuery] PageParams paging, CancellationToken ct)
+    {
+        var result = await _borrowRequestService.GetTeachingRequestsAsync(query, paging, ct);
+        return Ok(ApiResponse<PagedResult<BorrowRequestResponse>>.Ok(result));
+    }
+
     /// <summary>
     /// Danh sách đơn cho nhân viên lab: đơn thuộc lab mình phụ trách (Admin thấy tất cả).
     /// Lọc theo trạng thái, quá hạn (overdue=true), tìm theo mã đơn, tên project, tên người mượn.
@@ -46,6 +57,19 @@ public class BorrowRequestsController : ControllerBase
     }
 
     /// <summary>
+    /// Nhân viên lab tìm không ra đơn ở lab mình: các đơn đang mở khớp từ khóa nhưng thuộc lab khác (tối đa 5),
+    /// để hướng dẫn sinh viên qua đúng lab.
+    /// </summary>
+    [HttpGet("other-labs")]
+    [Authorize(Policy = PermissionCodes.BorrowIssue)]
+    [ProducesResponseType(typeof(ApiResponse<List<OtherLabRequestResponse>>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> FindInOtherLabs([FromQuery] string? search, CancellationToken ct)
+    {
+        var result = await _borrowRequestService.FindInOtherLabsAsync(search, ct);
+        return Ok(ApiResponse<List<OtherLabRequestResponse>>.Ok(result));
+    }
+
+    /// <summary>
     /// Chi tiết đơn: các dòng linh kiện (con nào đã giao), ảnh giao / trả, lịch sử duyệt.
     /// Người mượn, nhóm, giảng viên của lớp, nhân viên lab liên quan và Admin xem được.
     /// </summary>
@@ -57,6 +81,21 @@ public class BorrowRequestsController : ControllerBase
     {
         var request = await _borrowRequestService.GetRequestByIdAsync(id, ct);
         return Ok(ApiResponse<BorrowRequestDetailResponse>.Ok(request));
+    }
+
+    /// <summary>
+    /// Gỡ ảnh giao / nhận trả chưa dùng: ảnh giao khi đơn còn Ready, ảnh nhận trả chưa gắn với món trả hay báo hỏng nào.
+    /// Ảnh đã dùng để bàn giao là bằng chứng nên không gỡ được (409).
+    /// </summary>
+    [HttpDelete("{id:guid}/photos/{photoId:guid}")]
+    [Authorize(Policy = PermissionCodes.BorrowIssue)]
+    [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> DeletePhoto(Guid id, Guid photoId, CancellationToken ct)
+    {
+        await _borrowRequestService.DeletePhotoAsync(id, photoId, ct);
+        return Ok(ApiResponse.Ok("Đã gỡ ảnh"));
     }
 
     /// <summary>
@@ -131,22 +170,21 @@ public class BorrowRequestsController : ControllerBase
     }
 
     /// <summary>
-    /// Đổi 1 con bị hỏng trong lúc mượn (đơn đang mượn), cần ảnh nhận trả chụp con hỏng. Con hỏng được ghi nhận Damaged
-    /// (loại khỏi kho, báo cáo sự cố Open của nó chuyển Confirmed). Hệ thống thêm 1 dòng món thay thế cùng loại vào đơn:
-    /// chỉ lấy ở lab của đơn nếu còn (giao được ngay). Lab đó hết thì không có món thay thế (replacementBorrowItemId = null),
-    /// sinh viên chịu thiếu, vì các lab không chuyển đồ cho nhau.
+    /// Chốt mất toàn bộ linh kiện đang giữ của đơn đang mượn hoặc quá hạn (khi sinh viên báo mất hoặc không liên lạc được).
+    /// Không yêu cầu ảnh nhận trả.
     /// </summary>
-    [HttpPost("{id:guid}/replace-damaged")]
+    [HttpPost("{id:guid}/close-lost")]
     [Authorize(Policy = PermissionCodes.BorrowIssue)]
-    [ProducesResponseType(typeof(ApiResponse<ReplaceDamagedResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<BorrowRequestDetailResponse>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status409Conflict)]
-    public async Task<IActionResult> ReplaceDamaged(Guid id, [FromBody] ReplaceDamagedRequest request, CancellationToken ct)
+    public async Task<IActionResult> CloseAsLost(
+        Guid id, [FromBody] CloseBorrowLostRequest request, CancellationToken ct)
     {
-        var result = await _borrowRequestService.ReplaceDamagedAsync(id, request, ct);
-        return Ok(ApiResponse<ReplaceDamagedResponse>.Ok(result, "Đã ghi nhận con hỏng"));
+        var result = await _borrowRequestService.CloseAsLostAsync(id, request, ct);
+        return Ok(ApiResponse<BorrowRequestDetailResponse>.Ok(result, "Đã chốt mất đơn mượn"));
     }
 
     /// <summary>

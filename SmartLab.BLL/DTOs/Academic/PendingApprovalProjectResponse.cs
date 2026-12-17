@@ -28,9 +28,6 @@ public class PendingApprovalProjectResponse
     /// <summary>What the request is for; a supplementary request also carries the team's reason.</summary>
     public string Purpose { get; set; } = string.Empty;
 
-    public short StepNo { get; set; }
-
-    public string ApproverRole { get; set; } = string.Empty;
 
     public Guid ApproverId { get; set; }
 
@@ -43,6 +40,12 @@ public class PendingApprovalProjectResponse
     public DateTime? DueDate { get; set; }
 
     public int ComponentCount { get; set; }
+
+    /// <summary>Pending lab requests of the same project (one per lab), this one included; above 1 = decide each one.</summary>
+    public int PendingRequestCount { get; set; }
+
+    /// <summary>Lab codes of those pending requests, sorted, e.g. "LAB-01, LAB-02".</summary>
+    public string? PendingRoomCodes { get; set; }
 
     public bool HasHighValue { get; set; }
 }

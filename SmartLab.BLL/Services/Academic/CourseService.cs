@@ -107,5 +107,11 @@ public class CourseService : ICourseService
             .AnyAsync(r => r.RoomId == roomId.Value && r.Status == Constants.LabRoomStatuses.Active, ct);
         if (!active)
             throw new BadRequestException("Lab không tồn tại hoặc đã ngừng hoạt động");
+
+        var hasStaff = await _uow.Repository<LabRoomStaff>().QueryNoTracking()
+            .AnyAsync(s => s.RoomId == roomId.Value, ct);
+        if (!hasStaff)
+            throw new BadRequestException(
+                "Lab chưa có nhân viên phụ trách nên chưa gán cho môn được (không có ai giao đồ cho sinh viên). Hãy phân công nhân viên trước");
     }
 }

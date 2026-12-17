@@ -23,7 +23,7 @@ public class AssignInstructorRequestValidator : AbstractValidator<AssignInstruct
         RuleFor(x => x.Email)
             .NotEmpty().WithMessage("Email giảng viên là bắt buộc")
             .MaximumLength(255).WithMessage("Email tối đa 255 ký tự")
-            .EmailAddress().WithMessage("Email không hợp lệ");
+            .Matches(@"^[^\s@]+@[^\s@]+\.[^\s@]+$").WithMessage("Email không hợp lệ");
 
         RuleFor(x => x.AcademicTitle)
             .MaximumLength(50).WithMessage("Học hàm/học vị tối đa 50 ký tự");

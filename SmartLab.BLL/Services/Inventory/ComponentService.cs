@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 using SmartLab.BLL.Common;
@@ -68,12 +68,24 @@ public class ComponentService : IComponentService
             components = components.Where(c => c.TrackingType == trackingType);
         }
 
+        if (query.RoomId.HasValue)
+            components = components.Where(c => c.LabRoomComponents.Any(l => l.RoomId == query.RoomId.Value));
+
+        if (query.KeptByLab == true)
+            components = components.Where(c => c.LabRoomComponents.Any());
+
+        if (query.ClassId.HasValue)
+        {
+            var classId = query.ClassId.Value;
+            components = components.Where(c => c.LabRoomComponents.Any(l => l.Room.Courses.Any(co => co.Classes.Any(cl => cl.ClassId == classId))));
+        }
+
         if (query.LowStock == true)
         {
             components = components.Where(c => c.MinStock != null
                                             && (c.TrackingType == ComponentTrackingTypes.Consumable
                                                 ? c.ConsumableStocks.Sum(st => st.Quantity)
-                                                : c.ComponentItems.Count(i => i.Status != ComponentItemStatuses.Lost && i.Status != ComponentItemStatuses.Retired))
+                                                : c.ComponentItems.Count(i => i.Status != ComponentItemStatuses.Retired))
                                             < c.MinStock);
         }
 
@@ -94,17 +106,24 @@ public class ComponentService : IComponentService
                 Unit = c.Unit,
                 TotalQuantity = c.TrackingType == ComponentTrackingTypes.Consumable
                     ? c.ConsumableStocks.Sum(st => st.Quantity)
-                    : c.ComponentItems.Count(i => i.Status != ComponentItemStatuses.Lost && i.Status != ComponentItemStatuses.Retired),
+                    : c.ComponentItems.Count(i => i.Status != ComponentItemStatuses.Retired),
                 AvailableQuantity = c.TrackingType == ComponentTrackingTypes.Consumable
                     ? c.ConsumableStocks.Sum(st => st.Quantity)
                     : c.ComponentItems.Count(i => i.Status == ComponentItemStatuses.Available),
+                BorrowedQuantity = c.TrackingType == ComponentTrackingTypes.Consumable
+                    ? 0
+                    : c.ComponentItems.Count(i => i.Status == ComponentItemStatuses.Borrowed),
+                DamagedQuantity = c.TrackingType == ComponentTrackingTypes.Consumable
+                    ? 0
+                    : c.ComponentItems.Count(i => i.Status == ComponentItemStatuses.Damaged),
                 MinStock = c.MinStock,
                 LatestUnitPrice = c.StockReceiptItems
-                    .Where(i => i.Receipt.Status == StockReceiptStatuses.Completed)
+                    .Where(i => i.Receipt.Status == StockReceiptStatuses.Completed && i.UnitPrice > 0)
                     .OrderByDescending(i => i.Receipt.ReceivedAt)
                     .Select(i => (decimal?)i.UnitPrice)
                     .FirstOrDefault(),
                 CreatedAt = c.CreatedAt,
+                RoomCodes = c.LabRoomComponents.OrderBy(l => l.Room.RoomCode).Select(l => l.Room.RoomCode).ToList(),
             });
 
         var page = await PagedResult<ComponentResponse>.CreateAsync(result, paging, ct);
@@ -143,16 +162,23 @@ public class ComponentService : IComponentService
                                 Unit = c.Unit,
                                 TotalQuantity = c.TrackingType == ComponentTrackingTypes.Consumable
                                     ? c.ConsumableStocks.Sum(st => st.Quantity)
-                                    : c.ComponentItems.Count(i => i.Status != ComponentItemStatuses.Lost && i.Status != ComponentItemStatuses.Retired),
+                                    : c.ComponentItems.Count(i => i.Status != ComponentItemStatuses.Retired),
                                 AvailableQuantity = c.TrackingType == ComponentTrackingTypes.Consumable
                                     ? c.ConsumableStocks.Sum(st => st.Quantity)
                                     : c.ComponentItems.Count(i => i.Status == ComponentItemStatuses.Available),
+                                BorrowedQuantity = c.TrackingType == ComponentTrackingTypes.Consumable
+                                    ? 0
+                                    : c.ComponentItems.Count(i => i.Status == ComponentItemStatuses.Borrowed),
+                                DamagedQuantity = c.TrackingType == ComponentTrackingTypes.Consumable
+                                    ? 0
+                                    : c.ComponentItems.Count(i => i.Status == ComponentItemStatuses.Damaged),
                                 MinStock = c.MinStock,
                                 LatestUnitPrice = c.StockReceiptItems
-                                    .Where(i => i.Receipt.Status == StockReceiptStatuses.Completed)
+                                    .Where(i => i.Receipt.Status == StockReceiptStatuses.Completed && i.UnitPrice > 0)
                                     .OrderByDescending(i => i.Receipt.ReceivedAt)
                                     .Select(i => (decimal?)i.UnitPrice)
                                     .FirstOrDefault(),
+                                RoomCodes = c.LabRoomComponents.OrderBy(l => l.Room.RoomCode).Select(l => l.Room.RoomCode).ToList(),
                                 Description = c.Description,
                                 DatasheetUrl = c.DatasheetUrl,
                                 CreatedAt = c.CreatedAt,
@@ -207,7 +233,6 @@ public class ComponentService : IComponentService
         {
             component.Stocks = await _uow.Repository<ComponentItem>().QueryNoTracking()
                 .Where(i => i.ComponentId == componentId
-                            && i.Status != ComponentItemStatuses.Lost
                             && i.Status != ComponentItemStatuses.Retired)
                 .GroupBy(i => new { i.CabinetId, i.Cabinet.CabinetCode, i.Cabinet.CabinetName, i.Cabinet.RoomId, i.Cabinet.Room.RoomCode, i.Cabinet.Room.RoomName })
                 .Select(g => new CabinetStockResponse
@@ -301,6 +326,17 @@ public class ComponentService : IComponentService
         };
         foreach (var spec in request.Specs)
             component.ComponentSpecs.Add(NewSpec(spec));
+
+        var roomIds = request.RoomIds.Distinct().ToList();
+        if (roomIds.Count > 0)
+        {
+            var activeRooms = await _uow.Repository<LabRoom>().QueryNoTracking()
+                .CountAsync(r => roomIds.Contains(r.RoomId) && r.Status == LabRoomStatuses.Active, ct);
+            if (activeRooms != roomIds.Count)
+                throw new BadRequestException("Có lab không tồn tại hoặc đã ngừng sử dụng");
+        }
+        foreach (var roomId in roomIds)
+            component.LabRoomComponents.Add(new LabRoomComponent { RoomId = roomId, CreatedAt = now });
 
         await components.AddAsync(component, ct);
 
@@ -515,7 +551,6 @@ public class ComponentService : IComponentService
         SpecKey = spec.SpecKey.Trim(),
         SpecValue = spec.SpecValue.Trim(),
         Unit = string.IsNullOrWhiteSpace(spec.Unit) ? null : spec.Unit.Trim(),
-        IsAiExtracted = false,
     };
 
     /// <summary>The completed receipt entered last for each component; components never received are left out.</summary>

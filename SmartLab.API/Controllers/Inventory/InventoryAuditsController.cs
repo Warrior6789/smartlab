@@ -66,6 +66,21 @@ public class InventoryAuditsController : ControllerBase
     }
 
     /// <summary>
+    /// Lưu tạm kết quả đang đếm dở (chỉ khi đang kiểm) để đếm tiếp sau hoặc trên máy khác. Không đổi tồn kho.
+    /// </summary>
+    [HttpPut("{id:guid}/draft")]
+    [ProducesResponseType(typeof(ApiResponse<AuditDraftResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> SaveDraft(Guid id, [FromBody] SaveInventoryAuditDraftRequest request, CancellationToken ct)
+    {
+        var draft = await _inventoryAuditService.SaveDraftAsync(id, request, ct);
+        return Ok(ApiResponse<AuditDraftResponse>.Ok(draft, "Đã lưu tạm"));
+    }
+
+    /// <summary>
     /// Gửi kết quả đếm để chờ duyệt (InProgress → Submitted): số đếm vật tư và danh sách con không tìm thấy.
     /// Chưa thay đổi tồn kho. <c>/complete</c> là đường dẫn cũ, làm đúng việc này (không còn chốt kho ngay).
     /// </summary>
@@ -123,5 +138,14 @@ public class InventoryAuditsController : ControllerBase
     {
         await _inventoryAuditService.CancelAuditAsync(id, ct);
         return Ok(ApiResponse.Ok("Đã hủy phiên kiểm kê"));
+    }
+
+    /// <summary>Xuất biên bản / danh sách kiểm kê ra Excel (.xlsx).</summary>
+    [HttpGet("{id:guid}/export")]
+    [Produces("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")]
+    public async Task<IActionResult> ExportAudit(Guid id, CancellationToken ct)
+    {
+        var file = await _inventoryAuditService.ExportAuditAsync(id, ct);
+        return File(file.Content, file.ContentType, file.FileName);
     }
 }

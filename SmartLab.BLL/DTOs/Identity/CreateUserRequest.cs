@@ -8,10 +8,18 @@ public class CreateUserRequest
     public string FullName { get; set; } = string.Empty;
     public string? PhoneNumber { get; set; }
 
-    /// <summary>LabStaff, InventoryManager or Lecturer (students register themselves, admin is seeded).</summary>
+    /// <summary>LabStaff, InventoryManager, Lecturer or Student (admin is seeded).</summary>
     public string Role { get; set; } = string.Empty;
 
     /// <summary>Required when Role is Lecturer.</summary>
     public string? InstructorCode { get; set; }
     public string? AcademicTitle { get; set; }
+
+    /// <summary>Required when Role is Student.</summary>
+    public string? StudentCode { get; set; }
+    public string? Major { get; set; }
+    public string? Cohort { get; set; }
+
+    /// <summary>Optional class to enroll a newly created Student into immediately.</summary>
+    public Guid? ClassId { get; set; }
 }

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Chạy 40 web test (SmartLab.Tests/Ui) trong Visual Studio, trình duyệt hiện lên và chạy chậm cho dễ xem.
+  Visual Studio: Test > Configure Run Settings > Select Solution Wide runsettings File > chọn file này.
+                 Bỏ chọn file này (cùng menu) để chạy nhanh như cũ, web test lại bị Skipped.
+  Dòng lệnh:     dotnet test SmartLab.Tests -s SmartLab.Tests/ui.runsettings
+  Cần: Docker Desktop đang chạy; repo web (github.com/SmartLabKit/FE, tag release-1.0) đã chạy "npm ci".
+-->
+<RunSettings>
+  <RunConfiguration>
+    <EnvironmentVariables>
+      <!-- Sửa thành thư mục web trên máy bạn. -->
+      <SMARTLAB_WEB_DIR>D:\SmartLabKit-FE-long</SMARTLAB_WEB_DIR>
+      <!-- chrome, hoặc msedge nếu máy không có Chrome. -->
+      <PLAYWRIGHT_CHANNEL>chrome</PLAYWRIGHT_CHANNEL>
+      <!-- 1 = hiện trình duyệt; xóa dòng này để chạy ẩn. -->
+      <HEADED>1</HEADED>
+      <!-- Chờ 500 ms trước mỗi thao tác, giữ màn hình cuối 2 giây; xóa 2 dòng này để chạy nhanh. -->
+      <SLOWMO>500</SLOWMO>
+      <UI_HOLD_MS>2000</UI_HOLD_MS>
+    </EnvironmentVariables>
+  </RunConfiguration>
+</RunSettings>

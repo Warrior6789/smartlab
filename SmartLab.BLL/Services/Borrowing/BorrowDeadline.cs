@@ -13,22 +13,30 @@ namespace SmartLab.BLL.Services.Borrowing;
 internal static class BorrowDeadline
 {
     private const int DefaultDaysBeforeEnd = 7;
+    private const int DefaultCutoffDaysBeforeDue = 3;
+    private const int DefaultMaxSupplementaryTimes = 3;
     private static readonly TimeSpan VietnamUtcOffset = TimeSpan.FromHours(7);
 
-    public sealed record Deadline(DateTime DueDate, string SemesterCode, int DaysLeft)
+    public sealed record Deadline(
+        DateTime DueDate,
+        DateTime BorrowCloseDate,
+        string SemesterCode,
+        bool IsSemesterActive,
+        int DaysLeft,
+        int DaysLeftToBorrow,
+        int CutoffDaysBeforeDue)
     {
-        public bool CanBorrow => DaysLeft >= 0;
+        public bool CanBorrow => IsSemesterActive && DaysLeftToBorrow >= 0;
     }
 
     /// <summary>
-    /// The due date for a class, as the start (00:00 Vietnam time) of the last day to return, like every due_date.
-    /// DaysLeft counts from today; it is negative once that day has passed.
+    /// The return due date and request submission cutoff for a class, as the start (00:00 Vietnam time) of those days.
     /// </summary>
     public static async Task<Deadline> GetAsync(IUnitOfWork uow, Guid? classId, CancellationToken ct)
     {
         var semester = await uow.Repository<Class>().QueryNoTracking()
                            .Where(c => c.ClassId == classId)
-                           .Select(c => new { c.Semester.SemesterCode, c.Semester.EndDate })
+                           .Select(c => new { c.Semester.SemesterCode, c.Semester.EndDate, c.Semester.IsActive })
                            .FirstOrDefaultAsync(ct)
                        ?? throw new BadRequestException("Project chưa thuộc lớp học nào nên không mượn được");
 
@@ -36,20 +44,50 @@ internal static class BorrowDeadline
         if (daysBefore == null || daysBefore < 0)
             daysBefore = DefaultDaysBeforeEnd;
 
-        var lastDay = semester.EndDate.AddDays(-daysBefore.Value);
-        var today = DateOnly.FromDateTime(DateTime.UtcNow.Add(VietnamUtcOffset));
-        var dueDate = DateTime.SpecifyKind(lastDay.ToDateTime(TimeOnly.MinValue) - VietnamUtcOffset, DateTimeKind.Utc);
+        var cutoffDays = await SystemSettingValues.GetIntAsync(uow, SystemSettingKeys.BorrowCutoffDaysBeforeDue, ct);
+        if (cutoffDays == null || cutoffDays < 0)
+            cutoffDays = DefaultCutoffDaysBeforeDue;
 
-        return new Deadline(dueDate, semester.SemesterCode, lastDay.DayNumber - today.DayNumber);
+        var lastReturnDay = semester.EndDate.AddDays(-daysBefore.Value);
+        var lastBorrowDay = lastReturnDay.AddDays(-cutoffDays.Value);
+        var today = DateOnly.FromDateTime(DateTime.UtcNow.Add(VietnamUtcOffset));
+        var dueDate = ToVietnamDayStartUtc(lastReturnDay);
+        var borrowCloseDate = ToVietnamDayStartUtc(lastBorrowDay);
+
+        return new Deadline(
+            dueDate,
+            borrowCloseDate,
+            semester.SemesterCode,
+            semester.IsActive,
+            lastReturnDay.DayNumber - today.DayNumber,
+            lastBorrowDay.DayNumber - today.DayNumber,
+            cutoffDays.Value);
     }
 
-    /// <summary>The due date for a new request; 400 once the semester's last day to return has passed.</summary>
+    public static async Task<int> GetSupplementaryMaxTimesAsync(IUnitOfWork uow, CancellationToken ct)
+    {
+        var maxTimes = await SystemSettingValues.GetIntAsync(uow, SystemSettingKeys.SupplementaryBorrowMaxTimes, ct);
+        if (maxTimes == null || maxTimes < 0)
+            return DefaultMaxSupplementaryTimes;
+
+        return maxTimes.Value;
+    }
+
+    /// <summary>The due date for a new request; 400 once the borrow cutoff or return due date has passed.</summary>
     public static async Task<DateTime> GetDueDateForNewRequestAsync(IUnitOfWork uow, Guid? classId, CancellationToken ct)
     {
         var deadline = await GetAsync(uow, classId, ct);
-        if (!deadline.CanBorrow)
+        if (!deadline.IsSemesterActive)
+            throw new BadRequestException($"Học kỳ {deadline.SemesterCode} hiện không còn hoạt động để mượn linh kiện");
+        if (deadline.DaysLeft < 0)
             throw new BadRequestException($"Học kỳ {deadline.SemesterCode} đã hết thời gian mượn linh kiện");
+        if (deadline.DaysLeftToBorrow < 0)
+            throw new BadRequestException(
+                $"Đã hết thời hạn gửi đơn mượn linh kiện (hạn chót {VietnamDay.Text(deadline.BorrowCloseDate)}, trước hạn trả {deadline.CutoffDaysBeforeDue} ngày)");
 
         return deadline.DueDate;
     }
+
+    private static DateTime ToVietnamDayStartUtc(DateOnly day)
+        => DateTime.SpecifyKind(day.ToDateTime(TimeOnly.MinValue) - VietnamUtcOffset, DateTimeKind.Utc);
 }

@@ -5,6 +5,7 @@ using SmartLab.BLL.Constants;
 using SmartLab.BLL.DTOs.Academic;
 using SmartLab.BLL.External.CurrentUser;
 using SmartLab.BLL.Interfaces.Academic;
+using SmartLab.BLL.Interfaces.AuditLogs;
 using SmartLab.BLL.Interfaces.Borrowing;
 using SmartLab.BLL.Interfaces.Notifications;
 using SmartLab.BLL.Services.Borrowing;
@@ -31,10 +32,11 @@ public class ProjectReviewService : IProjectReviewService
     private readonly IBorrowNotifier _notifier;
     private readonly IProjectNotifier _projectNotifier;
     private readonly IChangeBroadcaster _changes;
+    private readonly IAuditLogger _auditLogger;
 
     public ProjectReviewService(
         IUnitOfWork uow, ICurrentUserService currentUser, IProjectService projectService, IBorrowNotifier notifier,
-        IProjectNotifier projectNotifier, IChangeBroadcaster changes)
+        IProjectNotifier projectNotifier, IChangeBroadcaster changes, IAuditLogger auditLogger)
     {
         _uow = uow;
         _currentUser = currentUser;
@@ -42,6 +44,7 @@ public class ProjectReviewService : IProjectReviewService
         _notifier = notifier;
         _projectNotifier = projectNotifier;
         _changes = changes;
+        _auditLogger = auditLogger;
     }
 
     /// <summary>
@@ -56,52 +59,62 @@ public class ProjectReviewService : IProjectReviewService
         if (!string.IsNullOrWhiteSpace(query.Search))
             keyword = query.Search.Trim().ToLower();
 
-        var approvals = _uow.Repository<BorrowApproval>().QueryNoTracking()
-            .Where(a => a.Status == BorrowApprovalStatuses.Pending
-                        && a.BorrowRequest.Status == BorrowRequestStatuses.Pending
-                        && a.BorrowRequest.Project != null
-                        && !a.BorrowRequest.BorrowApprovals.Any(o => o.StepNo < a.StepNo
-                                                                    && o.Status != BorrowApprovalStatuses.Approved));
+        var waiting = _uow.Repository<BorrowRequest>().QueryNoTracking()
+            .Where(r => r.Status == BorrowRequestStatuses.Pending
+                        && r.Project != null
+                        && r.Class != null && r.Class.Instructor != null);
 
         if (!_currentUser.IsInRole(RoleNames.Admin))
-            approvals = approvals.Where(a => a.ApproverId == userId);
+            waiting = waiting.Where(r => r.Class!.Instructor!.UserId == userId);
 
         if (keyword != null)
         {
-            approvals = approvals.Where(a =>
-                a.BorrowRequest.RequestCode.ToLower().Contains(keyword)
-                || a.BorrowRequest.Project!.Title.ToLower().Contains(keyword)
-                || (a.BorrowRequest.Project.Team != null && a.BorrowRequest.Project.Team.TeamName.ToLower().Contains(keyword)));
+            waiting = waiting.Where(r =>
+                r.RequestCode.ToLower().Contains(keyword)
+                || r.Project!.Title.ToLower().Contains(keyword)
+                || (r.Project.Team != null && r.Project.Team.TeamName.ToLower().Contains(keyword)));
         }
 
-        var fromBorrows = await approvals
-            .Select(a => new PendingRow
+        var fromBorrows = await waiting
+            .Select(r => new PendingRow
             {
-                SortAt = a.BorrowRequest.RequestDate,
+                SortAt = r.RequestDate,
                 Item = new PendingApprovalProjectResponse
                 {
-                    ProjectId = a.BorrowRequest.Project!.ProjectId,
-                    Title = a.BorrowRequest.Project.Title,
-                    TeamName = a.BorrowRequest.Project.Team != null ? a.BorrowRequest.Project.Team.TeamName : null,
-                    ClassCode = a.BorrowRequest.Project.Class != null ? a.BorrowRequest.Project.Class.ClassCode : null,
-                    OwnerName = a.BorrowRequest.Project.Owner.FullName,
-                    SubmittedAt = a.BorrowRequest.Project.SubmittedAt,
-                    BorrowRequestId = a.BorrowRequestId,
-                    RequestCode = a.BorrowRequest.RequestCode,
-                    IsSupplementary = a.BorrowRequest.Project.Status == ProjectStatuses.Approved,
-                    Purpose = a.BorrowRequest.Purpose,
-                    StepNo = a.StepNo,
-                    ApproverRole = a.ApproverRole,
-                    ApproverId = a.ApproverId,
-                    ApproverName = a.Approver.FullName,
-                    RoomCode = a.BorrowRequest.Room.RoomCode,
-                    BorrowDate = a.BorrowRequest.BorrowDate,
-                    DueDate = a.BorrowRequest.DueDate,
-                    ComponentCount = a.BorrowRequest.BorrowItems.Count,
-                    HasHighValue = a.BorrowRequest.BorrowItems.Any(i => i.Component.TrackingType == ComponentTrackingTypes.HighValue),
+                    ProjectId = r.Project!.ProjectId,
+                    Title = r.Project.Title,
+                    TeamName = r.Project.Team != null ? r.Project.Team.TeamName : null,
+                    ClassCode = r.Project.Class != null ? r.Project.Class.ClassCode : null,
+                    OwnerName = r.Project.Owner.FullName,
+                    SubmittedAt = r.Project.SubmittedAt,
+                    BorrowRequestId = r.BorrowRequestId,
+                    RequestCode = r.RequestCode,
+                    IsSupplementary = r.Project.Status == ProjectStatuses.Approved,
+                    Purpose = r.Purpose,
+                    ApproverId = r.Class!.Instructor!.UserId,
+                    ApproverName = r.Class.Instructor.User.FullName,
+                    RoomCode = r.Room.RoomCode,
+                    BorrowDate = r.BorrowDate,
+                    DueDate = r.DueDate,
+                    ComponentCount = r.BorrowItems.Count,
+                    PendingRequestCount = r.Project.BorrowRequests.Count(o => o.Status == BorrowRequestStatuses.Pending),
+                    HasHighValue = r.BorrowItems.Any(i => i.Component.TrackingType == ComponentTrackingTypes.HighValue),
                 },
             })
             .ToListAsync(ct);
+
+        var splitProjectIds = fromBorrows.Where(r => r.Item.PendingRequestCount > 1).Select(r => r.Item.ProjectId).Distinct().ToList();
+        if (splitProjectIds.Count > 0)
+        {
+            var labsByProject = (await _uow.Repository<BorrowRequest>().QueryNoTracking()
+                    .Where(r => r.ProjectId != null && splitProjectIds.Contains(r.ProjectId.Value) && r.Status == BorrowRequestStatuses.Pending)
+                    .Select(r => new { ProjectId = r.ProjectId!.Value, r.Room.RoomCode })
+                    .ToListAsync(ct))
+                .GroupBy(r => r.ProjectId)
+                .ToDictionary(g => g.Key, g => string.Join(", ", g.Select(r => r.RoomCode).OrderBy(c => c, StringComparer.Ordinal)));
+            foreach (var row in fromBorrows)
+                row.Item.PendingRoomCodes = labsByProject.GetValueOrDefault(row.Item.ProjectId);
+        }
 
         var projects = _uow.Repository<Project>().QueryNoTracking()
             .Where(p => p.Status == ProjectStatuses.Submitted
@@ -132,8 +145,6 @@ public class ProjectReviewService : IProjectReviewService
                     SubmittedAt = p.SubmittedAt,
                     IsSupplementary = false,
                     Purpose = "Project chỉ dùng linh kiện tự chuẩn bị: " + p.Title,
-                    StepNo = 1,
-                    ApproverRole = ApproverRoles.Lecturer,
                     ApproverId = p.Class.Instructor!.UserId,
                     ApproverName = p.Class.Instructor.User.FullName,
                     ComponentCount = 0,
@@ -181,40 +192,46 @@ public class ProjectReviewService : IProjectReviewService
 
         await using var tx = await _uow.BeginTransactionAsync(ct);
 
-        var step = await LockAndGetCurrentStepAsync(projectId, userId, ct);
+        var steps = await LockAndGetPendingStepsAsync(projectId, userId, ct);
+        var isSupplementary = steps[0].IsSupplementary;
 
-        var adjusted = await ApplyAdjustmentsAsync(projectId, step, request.Adjustments, ct);
+        var adjusted = await ApplyAdjustmentsAsync(projectId, steps, request.Adjustments, ct);
         if (adjusted != null)
             comment = $"{comment} (Điều chỉnh: {adjusted})";
 
-        await DecideStepAsync(step.ApprovalId, BorrowApprovalStatuses.Approved, userId,
-            Shorten(comment, ApprovalCommentMaxLength), now, ct);
+        await CheckStockAsync(steps, ct);
 
-        if (step.IsLast)
-        {
-            await CheckStockAsync(step, ct);
+        var requestIds = steps.Select(st => st.BorrowRequestId).ToList();
+        var reviewComment = Shorten(comment, ApprovalCommentMaxLength);
+        await _uow.Repository<BorrowRequest>().Query()
+            .Where(r => requestIds.Contains(r.BorrowRequestId))
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(r => r.Status, BorrowRequestStatuses.Approved)
+                .SetProperty(r => r.ApprovedAt, now)
+                .SetProperty(r => r.ReviewedBy, userId)
+                .SetProperty(r => r.ReviewedAt, now)
+                .SetProperty(r => r.ReviewComment, reviewComment), ct);
 
-            // Ready only comes from the lab: see IBorrowRequestService.LabAcceptAsync.
-            await _uow.Repository<BorrowRequest>().Query()
-                .Where(r => r.BorrowRequestId == step.BorrowRequestId)
-                .ExecuteUpdateAsync(s => s
-                    .SetProperty(r => r.Status, BorrowRequestStatuses.Approved)
-                    .SetProperty(r => r.ApprovedAt, now), ct);
+        var projectDecided = false;
+        if (!isSupplementary)
+            projectDecided = await FinishProjectReviewAsync(projectId, userId, Shorten(comment, ReviewCommentMaxLength), now, ct);
 
-            if (!step.IsSupplementary)
-                await ReviewProjectAsync(projectId, ProjectStatuses.Approved, userId,
-                    Shorten(comment, ReviewCommentMaxLength), now, ct);
-        }
+        await _auditLogger.AddAsync(AuditActions.ApproveProject, nameof(Project), projectId.ToString(),
+            newValue: new { IsSupplementary = isSupplementary, Comment = comment, Adjustments = request.Adjustments.Count }, ct: ct);
+        await _uow.SaveChangesAsync(ct);
 
         await tx.CommitAsync(ct);
 
-        if (step.IsLast)
+        foreach (var step in steps)
         {
             await _notifier.ApprovedAsync(step.BorrowRequestId, ct);
             await _notifier.StaffApprovedAsync(step.BorrowRequestId, ct);
         }
+        if (projectDecided)
+            await _changes.ProjectChangedAsync(projectId);
 
-        await _changes.BorrowRequestChangedAsync(step.BorrowRequestId);
+        foreach (var step in steps)
+            await _changes.BorrowRequestChangedAsync(step.BorrowRequestId);
 
         return await _projectService.GetProjectByIdAsync(projectId, ct);
     }
@@ -230,28 +247,38 @@ public class ProjectReviewService : IProjectReviewService
 
         await using var tx = await _uow.BeginTransactionAsync(ct);
 
-        var step = await LockAndGetCurrentStepAsync(projectId, userId, ct);
+        var steps = await LockAndGetPendingStepsAsync(projectId, userId, ct);
 
-        await DecideStepAsync(step.ApprovalId, BorrowApprovalStatuses.Rejected, userId, reason, now, ct);
-
+        var requestIds = steps.Select(s => s.BorrowRequestId).ToList();
         await _uow.Repository<BorrowRequest>().Query()
-            .Where(r => r.BorrowRequestId == step.BorrowRequestId)
+            .Where(r => requestIds.Contains(r.BorrowRequestId))
             .ExecuteUpdateAsync(s => s
                 .SetProperty(r => r.Status, BorrowRequestStatuses.Rejected)
-                .SetProperty(r => r.RejectReason, reason), ct);
+                .SetProperty(r => r.RejectReason, reason)
+                .SetProperty(r => r.ReviewedBy, userId)
+                .SetProperty(r => r.ReviewedAt, now), ct);
 
-        if (!step.IsSupplementary)
-            await ReviewProjectAsync(projectId, ProjectStatuses.Rejected, userId, reason, now, ct);
+        var projectDecided = false;
+        if (!steps[0].IsSupplementary)
+            projectDecided = await FinishProjectReviewAsync(projectId, userId, reason, now, ct);
+
+        await _auditLogger.AddAsync(AuditActions.RejectProject, nameof(Project), projectId.ToString(),
+            newValue: new { IsSupplementary = steps[0].IsSupplementary, Reason = reason }, ct: ct);
+        await _uow.SaveChangesAsync(ct);
 
         await tx.CommitAsync(ct);
 
-        await _notifier.RejectedAsync(step.BorrowRequestId, ct);
-        await _changes.BorrowRequestChangedAsync(step.BorrowRequestId);
+        foreach (var step in steps)
+            await _notifier.RejectedAsync(step.BorrowRequestId, ct);
+        if (projectDecided)
+            await _changes.ProjectChangedAsync(projectId);
+        foreach (var step in steps)
+            await _changes.BorrowRequestChangedAsync(step.BorrowRequestId);
 
         return await _projectService.GetProjectByIdAsync(projectId, ct);
     }
 
-    /// <summary>borrow_approvals.comment and projects.review_comment column sizes.</summary>
+    /// <summary>borrow_requests.review_comment and projects.review_comment column sizes.</summary>
     private const int ApprovalCommentMaxLength = 255;
     private const int ReviewCommentMaxLength = 500;
 
@@ -263,22 +290,23 @@ public class ProjectReviewService : IProjectReviewService
     }
 
     /// <summary>
-    /// Lowers the quantities the lecturer changed (0 removes the line) before stock is checked, so a lab that cannot lend
+    /// Lowers the quantities the lecturer changed across all the project's pending lab requests (0 removes the line) before stock is checked, so a lab that cannot lend
     /// the full amount can still lend the lowered one. A first request also updates the project's component list, so the
     /// project shows what was approved. Returns a short "name a→b" summary for the team, or null when nothing changed.
     /// </summary>
     private async Task<string?> ApplyAdjustmentsAsync(
-        Guid projectId, CurrentStep step, List<ApproveQuantityAdjustmentRequest> adjustments, CancellationToken ct)
+        Guid projectId, List<CurrentStep> steps, List<ApproveQuantityAdjustmentRequest> adjustments, CancellationToken ct)
     {
         if (adjustments.Count == 0)
             return null;
 
+        var requestIds = steps.Select(s => s.BorrowRequestId).ToList();
         var lines = await _uow.Repository<BorrowItem>().Query()
             .Include(i => i.Component)
-            .Where(i => i.BorrowRequestId == step.BorrowRequestId)
+            .Where(i => requestIds.Contains(i.BorrowRequestId))
             .ToListAsync(ct);
         var projectLines = new List<ProjectComponent>();
-        if (!step.IsSupplementary)
+        if (!steps[0].IsSupplementary)
         {
             projectLines = await _uow.Repository<ProjectComponent>().Query()
                 .Where(pc => pc.ProjectId == projectId)
@@ -315,8 +343,20 @@ public class ProjectReviewService : IProjectReviewService
             }
         }
 
-        if (lines.Count == 0)
-            throw new BadRequestException("Không thể bỏ hết linh kiện của đơn, hãy từ chối project thay vì duyệt");
+        var emptiedRoomIds = steps
+            .Where(s => !lines.Any(l => l.BorrowRequestId == s.BorrowRequestId))
+            .Select(s => s.RoomId)
+            .ToList();
+        if (emptiedRoomIds.Count > 0)
+        {
+            var roomCodes = await _uow.Repository<LabRoom>().QueryNoTracking()
+                .Where(r => emptiedRoomIds.Contains(r.RoomId))
+                .OrderBy(r => r.RoomCode)
+                .Select(r => r.RoomCode)
+                .ToListAsync(ct);
+            throw new BadRequestException(
+                $"Không thể bỏ hết linh kiện của đơn {string.Join(", ", roomCodes)}. Muốn bỏ cả lab đó thì từ chối để nhóm sửa lại.");
+        }
         if (changes.Count == 0)
             return null;
 
@@ -354,6 +394,11 @@ public class ProjectReviewService : IProjectReviewService
 
         await ReviewProjectAsync(projectId, status, userId, comment, now, ct);
 
+        var action = status == ProjectStatuses.Approved ? AuditActions.ApproveProject : AuditActions.RejectProject;
+        await _auditLogger.AddAsync(action, nameof(Project), projectId.ToString(),
+            newValue: new { Comment = comment, WithoutBorrow = true }, ct: ct);
+        await _uow.SaveChangesAsync(ct);
+
         await _projectNotifier.ReviewedAsync(projectId, ct);
         await _changes.ProjectChangedAsync(projectId);
 
@@ -363,26 +408,27 @@ public class ProjectReviewService : IProjectReviewService
     /// <param name="IsSupplementary">
     /// The project is already Approved and this request borrows more: the decision touches only the borrow request.
     /// </param>
-    private sealed record CurrentStep(Guid ApprovalId, Guid BorrowRequestId, Guid RoomId, bool IsLast, bool IsSupplementary);
+    private sealed record CurrentStep(Guid BorrowRequestId, Guid RoomId, bool IsSupplementary);
 
     /// <summary>
     /// Approving reserves stock, so the checks of submitting run again (things may have changed since): every component is
-    /// still in use, and the lab of the class's course alone can still lend every line (the request moves to that lab if
-    /// the Admin changed the course's lab meanwhile). Labs never pass components to each other, so the lab's staff can
-    /// accept the request right away. Every lab is locked first, so two
-    /// approvals cannot both take the last units. Rejecting is always allowed.
+    /// still in use, and each request's own lab can still lend every line. Labs never pass components to each other, so
+    /// each lab's staff can accept its request right away. Every lab is locked first, so two approvals cannot both take
+    /// the last units. All shortages of all labs are reported together. Rejecting is always allowed.
     /// </summary>
-    private async Task CheckStockAsync(CurrentStep step, CancellationToken ct)
+    private async Task CheckStockAsync(List<CurrentStep> steps, CancellationToken ct)
     {
         await RoomStock.LockAllRoomsAsync(_uow, ct);
 
+        var roomByRequest = steps.ToDictionary(s => s.BorrowRequestId, s => s.RoomId);
+        var requestIds = roomByRequest.Keys.ToList();
         var lines = await _uow.Repository<BorrowItem>().Query()
             .Include(i => i.Component)
-            .Where(i => i.BorrowRequestId == step.BorrowRequestId)
+            .Where(i => requestIds.Contains(i.BorrowRequestId))
             .OrderBy(i => i.Component.ComponentCode)
             .ToListAsync(ct);
 
-        var inactive = lines.Where(l => !l.Component.IsActive).Select(l => l.Component.ComponentName).ToList();
+        var inactive = lines.Where(l => !l.Component.IsActive).Select(l => l.Component.ComponentName).Distinct().ToList();
         if (inactive.Count > 0)
             throw new BadRequestException(
                 $"Linh kiện đã ngừng sử dụng: {string.Join(", ", inactive)}. Hãy từ chối để nhóm đổi linh kiện khác.");
@@ -390,46 +436,51 @@ public class ProjectReviewService : IProjectReviewService
         var ids = lines.Select(l => l.ComponentId).Distinct().ToList();
         var availableByRoom = await RoomStock.GetAvailableByRoomAsync(_uow, ids, ct);
 
-        var classId = await _uow.Repository<BorrowRequest>().QueryNoTracking()
-            .Where(r => r.BorrowRequestId == step.BorrowRequestId)
-            .Select(r => r.ClassId)
-            .FirstAsync(ct);
-        var pickupRoomId = await CourseRoom.GetForClassAsync(_uow, classId, ct);
-        if (pickupRoomId != step.RoomId)
-        {
-            await _uow.Repository<BorrowRequest>().Query()
-                .Where(r => r.BorrowRequestId == step.BorrowRequestId)
-                .ExecuteUpdateAsync(s => s.SetProperty(r => r.RoomId, pickupRoomId), ct);
-        }
-
-        var roomStock = availableByRoom.GetValueOrDefault(pickupRoomId) ?? new Dictionary<Guid, int>();
-        var shortages = new List<string>();
+        var shortagesByRoom = new Dictionary<Guid, List<string>>();
         foreach (var line in lines)
         {
+            var roomId = roomByRequest[line.BorrowRequestId];
+            if (!availableByRoom.TryGetValue(roomId, out var roomStock))
+            {
+                roomStock = new Dictionary<Guid, int>();
+                availableByRoom[roomId] = roomStock;
+            }
+
             var left = roomStock.GetValueOrDefault(line.ComponentId);
             if (left < line.Quantity)
+            {
+                if (!shortagesByRoom.TryGetValue(roomId, out var shortages))
+                {
+                    shortages = new List<string>();
+                    shortagesByRoom[roomId] = shortages;
+                }
                 shortages.Add($"{line.Component.ComponentName} (cần {line.Quantity}, lab còn {left})");
+            }
 
             roomStock[line.ComponentId] = Math.Max(0, left - line.Quantity);
         }
 
-        if (shortages.Count > 0)
-        {
-            var roomCode = await _uow.Repository<LabRoom>().QueryNoTracking()
-                .Where(r => r.RoomId == pickupRoomId)
-                .Select(r => r.RoomCode)
-                .FirstAsync(ct);
-            throw new BadRequestException(
-                $"Lab {roomCode} không còn đủ linh kiện (đã trừ các đơn đã duyệt chưa cấp): {string.Join("; ", shortages)}. " +
-                "Các lab không chuyển đồ cho nhau: hãy giảm số lượng khi duyệt, hoặc từ chối để nhóm đưa món thiếu vào danh sách tự mua.");
-        }
+        if (shortagesByRoom.Count == 0)
+            return;
+
+        var shortRoomIds = shortagesByRoom.Keys.ToList();
+        var roomCodes = await _uow.Repository<LabRoom>().QueryNoTracking()
+            .Where(r => shortRoomIds.Contains(r.RoomId))
+            .ToDictionaryAsync(r => r.RoomId, r => r.RoomCode, ct);
+        var parts = shortagesByRoom
+            .OrderBy(e => roomCodes[e.Key], StringComparer.Ordinal)
+            .Select(e => $"{roomCodes[e.Key]} thiếu {string.Join(", ", e.Value)}");
+        throw new BadRequestException(
+            $"Chưa duyệt được: {string.Join("; ", parts)} (đã trừ các đơn đã duyệt chưa cấp). " +
+            "Hãy giảm số lượng khi duyệt, hoặc từ chối để nhóm đưa món thiếu vào mục tự chuẩn bị.");
     }
 
     /// <summary>
-    /// Locks the project's Pending borrow request, then returns its lowest Pending step after checking the caller may
-    /// decide it (the assigned approver, or any Admin standing in).
+    /// Locks the project's Pending borrow requests (one per lab) and returns them after checking the caller may decide
+    /// them (the class lecturer, or any Admin standing in). The lecturer decides the whole project at once, so every
+    /// pending lab request is approved or rejected together.
     /// </summary>
-    private async Task<CurrentStep> LockAndGetCurrentStepAsync(Guid projectId, Guid userId, CancellationToken ct)
+    private async Task<List<CurrentStep>> LockAndGetPendingStepsAsync(Guid projectId, Guid userId, CancellationToken ct)
     {
         var locked = await _uow.Repository<BorrowRequest>().Query()
             .Where(r => r.ProjectId == projectId && r.Status == BorrowRequestStatuses.Pending)
@@ -442,46 +493,52 @@ public class ProjectReviewService : IProjectReviewService
             throw new ConflictException("Project không ở trạng thái chờ duyệt");
         }
 
-        var pendingSteps = await _uow.Repository<BorrowApproval>().QueryNoTracking()
-            .Where(a => a.BorrowRequest.ProjectId == projectId
-                        && a.BorrowRequest.Status == BorrowRequestStatuses.Pending
-                        && a.Status == BorrowApprovalStatuses.Pending)
-            .OrderBy(a => a.StepNo)
-            .Select(a => new
+        var pending = await _uow.Repository<BorrowRequest>().QueryNoTracking()
+            .Where(r => r.ProjectId == projectId && r.Status == BorrowRequestStatuses.Pending)
+            .Select(r => new
             {
-                a.ApprovalId,
-                a.ApproverId,
-                a.BorrowRequestId,
-                a.BorrowRequest.RoomId,
-                IsSupplementary = a.BorrowRequest.Project!.Status == ProjectStatuses.Approved,
+                r.BorrowRequestId,
+                r.RoomId,
+                LecturerUserId = r.Class != null && r.Class.Instructor != null ? (Guid?)r.Class.Instructor.UserId : null,
+                IsSupplementary = r.Project!.Status == ProjectStatuses.Approved,
             })
             .ToListAsync(ct);
-        if (pendingSteps.Count == 0)
+        if (pending.Count == 0)
             throw new ConflictException(AlreadyDecidedMessage);
 
-        var current = pendingSteps[0];
-        if (current.ApproverId != userId && !_currentUser.IsInRole(RoleNames.Admin))
-            throw new ForbiddenException("Project này chưa đến lượt bạn duyệt hoặc bạn không phải người duyệt");
+        var steps = new List<CurrentStep>();
+        foreach (var request in pending)
+        {
+            if (request.LecturerUserId != userId && !_currentUser.IsInRole(RoleNames.Admin))
+                throw new ForbiddenException("Chỉ giảng viên phụ trách lớp mới được duyệt project này");
 
-        return new CurrentStep(
-            current.ApprovalId, current.BorrowRequestId, current.RoomId, pendingSteps.Count == 1, current.IsSupplementary);
+            steps.Add(new CurrentStep(request.BorrowRequestId, request.RoomId, request.IsSupplementary));
+        }
+
+        return steps;
     }
 
-    /// <summary>Records the decision; ApproverId becomes the user who decided (an Admin standing in replaces the assignee).</summary>
-    private async Task DecideStepAsync(Guid approvalId, string status, Guid userId, string? comment, DateTime now, CancellationToken ct)
+    /// <summary>
+    /// A first submission is decided once none of its lab requests is pending any more: Approved when at least one lab
+    /// request was approved (the team borrows the rest later), Rejected when every one was rejected. Returns true when the
+    /// project was decided now.
+    /// </summary>
+    private async Task<bool> FinishProjectReviewAsync(Guid projectId, Guid userId, string? comment, DateTime now, CancellationToken ct)
     {
-        var updated = await _uow.Repository<BorrowApproval>().Query()
-            .Where(a => a.ApprovalId == approvalId && a.Status == BorrowApprovalStatuses.Pending)
-            .ExecuteUpdateAsync(s => s
-                .SetProperty(a => a.Status, status)
-                .SetProperty(a => a.ApproverId, userId)
-                .SetProperty(a => a.Comment, comment)
-                .SetProperty(a => a.DecidedAt, now), ct);
-        if (updated == 0)
-            throw new ConflictException(AlreadyDecidedMessage);
+        var requests = _uow.Repository<BorrowRequest>().QueryNoTracking().Where(r => r.ProjectId == projectId);
+        if (await requests.AnyAsync(r => r.Status == BorrowRequestStatuses.Pending, ct))
+            return false;
+
+        var anyApproved = await requests.AnyAsync(r => r.Status != BorrowRequestStatuses.Rejected
+                                                       && r.Status != BorrowRequestStatuses.Cancelled, ct);
+        var status = ProjectStatuses.Rejected;
+        if (anyApproved)
+            status = ProjectStatuses.Approved;
+
+        await ReviewProjectAsync(projectId, status, userId, comment, now, ct);
+        return true;
     }
 
-    /// <summary>The final decision: Submitted → Approved / Rejected, with who reviewed, when and the comment.</summary>
     private async Task ReviewProjectAsync(Guid projectId, string status, Guid userId, string? comment, DateTime now, CancellationToken ct)
     {
         var updated = await _uow.Repository<Project>().Query()

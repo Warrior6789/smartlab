@@ -19,4 +19,23 @@ public class StockMovementResponse
     public int ClosingBalance { get; set; }
 
     public List<StockMovementTypeResponse> Types { get; set; } = new();
+
+    /// <summary>Từng dòng biến động theo thời gian kèm tồn lũy kế sau giao dịch (mới nhất trước).</summary>
+    public List<StockMovementEntryResponse> Entries { get; set; } = new();
+}
+
+public class StockMovementEntryResponse
+{
+    public Guid TransactionId { get; set; }
+    public DateTime CreatedAt { get; set; }
+    public string Type { get; set; } = null!;
+    public int QuantityChange { get; set; }
+    public int BalanceAfter { get; set; }
+    public string? CabinetCode { get; set; }
+    public string? RoomName { get; set; }
+    public Guid? ReceiptId { get; set; }
+    public string? ReceiptCode { get; set; }
+    public string? ItemCode { get; set; }
+    public string? PerformedByName { get; set; }
+    public string? Reason { get; set; }
 }

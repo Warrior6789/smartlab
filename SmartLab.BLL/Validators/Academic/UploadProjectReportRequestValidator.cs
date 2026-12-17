@@ -12,13 +12,12 @@ public class UploadProjectReportRequestValidator : AbstractValidator<UploadProje
     {
         RuleFor(x => x.File)
             .Cascade(CascadeMode.Stop)
-            .NotNull().WithMessage("Chưa chọn file báo cáo")
-            .Must(f => f.Length > 0).WithMessage("File báo cáo rỗng")
+            .NotNull().WithMessage("Chưa chọn tệp báo cáo")
+            .Must(f => f.Length > 0).WithMessage("Tệp báo cáo rỗng")
             .Must(f => f.Length <= MaxFileBytes).WithMessage("Báo cáo tối đa 10 MB")
-            .Must(f => Path.GetExtension(f.FileName).ToLowerInvariant() == ".pdf"
-                       && f.ContentType.Equals("application/pdf", StringComparison.OrdinalIgnoreCase))
-            .WithMessage("Báo cáo phải là file PDF")
-            .Must(HasPdfSignature).WithMessage("File không phải PDF hợp lệ");
+            .Must(f => Path.GetExtension(f.FileName).ToLowerInvariant() == ".pdf")
+            .WithMessage("Báo cáo phải là tệp PDF")
+            .Must(HasPdfSignature).WithMessage("Tệp không phải PDF hợp lệ");
     }
 
     /// <summary>Every PDF starts with "%PDF-"; catches renamed files before they reach the storage service.</summary>

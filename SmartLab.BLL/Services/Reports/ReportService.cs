@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using SmartLab.BLL.Common;
 using SmartLab.BLL.Common.Exceptions;
 using SmartLab.BLL.Constants;
+using SmartLab.BLL.DTOs.Common;
 using SmartLab.BLL.DTOs.Reports;
 using SmartLab.BLL.External.CurrentUser;
 using SmartLab.BLL.Interfaces.Reports;
@@ -27,6 +28,7 @@ public class ReportService : IReportService
         StockSummaryQueryParams query, PageParams paging, CancellationToken ct = default)
     {
         var scope = await GetScopeAsync(ct);
+        EnsureSeesStock(scope);
         var rooms = InventoryRooms(scope, query.RoomId);
 
         var summary = StockSummary(query, rooms);
@@ -34,7 +36,7 @@ public class ReportService : IReportService
         if (status == StockStatusFilters.Stocked)
             summary = summary.Where(s => s.IsStocked);
         else if (status == StockStatusFilters.OutOfStock)
-            summary = summary.Where(s => s.IsStocked && s.Available == 0);
+            summary = summary.Where(s => s.Available == 0);
         else if (status == StockStatusFilters.LowStock)
             summary = summary.Where(s => s.IsLowStock);
 
@@ -46,6 +48,7 @@ public class ReportService : IReportService
         StockSummaryQueryParams query, PageParams paging, CancellationToken ct = default)
     {
         var scope = await GetScopeAsync(ct);
+        EnsureSeesStock(scope);
         var rooms = InventoryRooms(scope, query.RoomId);
         var receiptItems = CompletedReceiptItems();
 
@@ -84,6 +87,7 @@ public class ReportService : IReportService
     public async Task<StockMovementResponse> GetStockMovementsAsync(StockMovementQueryParams query, CancellationToken ct = default)
     {
         var scope = await GetScopeAsync(ct);
+        EnsureSeesStock(scope);
         var rooms = InventoryRooms(scope, query.RoomId);
         var period = ReportPeriod.Create(query.FromDate, query.ToDate);
         var componentId = query.ComponentId!.Value;
@@ -105,18 +109,53 @@ public class ReportService : IReportService
 
         var lines = await transactions
             .Where(t => t.CreatedAt >= period.FromUtc && t.CreatedAt < period.ToExclusiveUtc)
+            .OrderBy(t => t.CreatedAt)
             .Select(t => new MovementLine
             {
+                TransactionId = t.TransactionId,
                 Type = t.Type,
                 QuantityChange = t.QuantityChange,
                 ItemId = t.ItemId,
                 ReceiptId = t.ReceiptId,
                 CreatedAt = t.CreatedAt,
                 Reason = t.Reason,
+                CabinetCode = t.Cabinet != null ? t.Cabinet.CabinetCode : null,
+                RoomName = t.Cabinet != null ? t.Cabinet.Room.RoomName : null,
+                PerformedByName = t.CreatedByNavigation != null ? t.CreatedByNavigation.FullName : null,
+                ReceiptCode = t.Receipt != null ? t.Receipt.ReceiptCode : null,
+                ItemCode = t.Item != null ? t.Item.ItemCode : null,
             })
             .ToListAsync(ct);
 
-        var types = NetMovements(lines, rooms != null)
+        var netLines = NetMovements(lines, rooms != null)
+            .OrderBy(m => m.CreatedAt)
+            .ThenBy(m => m.TransactionId)
+            .ToList();
+
+        var running = opening;
+        var entries = new List<StockMovementEntryResponse>(netLines.Count);
+        foreach (var m in netLines)
+        {
+            running += m.QuantityChange;
+            entries.Add(new StockMovementEntryResponse
+            {
+                TransactionId = m.TransactionId,
+                CreatedAt = m.CreatedAt,
+                Type = m.Type,
+                QuantityChange = m.QuantityChange,
+                BalanceAfter = running,
+                CabinetCode = m.CabinetCode,
+                RoomName = m.RoomName,
+                ReceiptId = m.ReceiptId,
+                ReceiptCode = m.ReceiptCode,
+                ItemCode = m.ItemCode,
+                PerformedByName = m.PerformedByName,
+                Reason = m.Reason,
+            });
+        }
+        entries.Reverse();
+
+        var types = netLines
             .GroupBy(m => m.Type)
             .Select(g => new StockMovementTypeResponse
             {
@@ -143,6 +182,7 @@ public class ReportService : IReportService
             TotalOut = totalOut,
             ClosingBalance = opening + totalIn - totalOut,
             Types = types,
+            Entries = entries,
         };
     }
 
@@ -294,6 +334,7 @@ public class ReportService : IReportService
         WarrantyQueryParams query, PageParams paging, CancellationToken ct = default)
     {
         var scope = await GetScopeAsync(ct);
+        EnsureSeesStock(scope);
         var rooms = InventoryRooms(scope, query.RoomId);
 
         var today = DateTime.SpecifyKind(ReportPeriod.VietnamToday(), DateTimeKind.Utc);
@@ -364,9 +405,8 @@ public class ReportService : IReportService
             rejectionRate = Math.Round(100.0 * rejected / (approved + rejected), 1);
 
         var decisions = await requests
-            .SelectMany(r => r.BorrowApprovals)
-            .Where(a => a.DecidedAt != null)
-            .Select(a => new { a.CreatedAt, DecidedAt = a.DecidedAt!.Value })
+            .Where(r => r.ReviewedAt != null)
+            .Select(r => new { CreatedAt = r.RequestDate, DecidedAt = r.ReviewedAt!.Value })
             .ToListAsync(ct);
 
         return new BorrowSummaryResponse
@@ -401,6 +441,8 @@ public class ReportService : IReportService
             {
                 ClassId = g.Key,
                 RequestCount = g.Where(i => i.IssuedAt >= from && i.IssuedAt < to).Select(i => i.BorrowRequestId).Distinct().Count(),
+                TeamCount = g.Where(i => i.IssuedAt >= from && i.IssuedAt < to && i.BorrowRequest.Project!.TeamId != null)
+                    .Select(i => i.BorrowRequest.Project!.TeamId).Distinct().Count(),
                 IssuedQuantity = g.Where(i => i.IssuedAt >= from && i.IssuedAt < to).Sum(i => i.Quantity),
                 ReturnedQuantity = g.Where(i => i.Status == BorrowItemStatuses.Returned && i.ReturnedAt >= from && i.ReturnedAt < to)
                     .Sum(i => i.ReturnedQuantity ?? 0),
@@ -421,6 +463,7 @@ public class ReportService : IReportService
                 ClassId = s.ClassId,
                 ClassCode = classCodes[s.ClassId],
                 RequestCount = s.RequestCount,
+                TeamCount = s.TeamCount,
                 IssuedQuantity = s.IssuedQuantity,
                 ReturnedQuantity = s.ReturnedQuantity,
                 HoldingQuantity = s.HoldingQuantity,
@@ -600,11 +643,11 @@ public class ReportService : IReportService
             if (!scope.SeesAll)
                 rooms = scope.RoomIds;
 
-            dashboard.TotalComponents = await _uow.Repository<Component>().QueryNoTracking().CountAsync(c => c.IsActive, ct);
             var summary = StockSummary(new StockSummaryQueryParams(), rooms);
+            dashboard.TotalComponents = await summary.CountAsync(ct);
             dashboard.LowStockCount = await summary.CountAsync(s => s.IsLowStock, ct);
             dashboard.StockedComponents = await summary.CountAsync(s => s.IsStocked, ct);
-            dashboard.OutOfStockCount = await summary.CountAsync(s => s.IsStocked && s.Available == 0, ct);
+            dashboard.OutOfStockCount = await summary.CountAsync(s => s.Available == 0, ct);
             dashboard.BelowMinStockCount = await summary.CountAsync(s => s.IsLowStock && s.Available > 0, ct);
         }
 
@@ -630,10 +673,10 @@ public class ReportService : IReportService
         else if (scope.IsLecturer)
         {
             var userId = _currentUser.UserId ?? throw new UnauthorizedException();
-            dashboard.PendingApprovals = await _uow.Repository<BorrowApproval>().QueryNoTracking()
-                .CountAsync(a => a.ApproverId == userId
-                                 && a.Status == BorrowApprovalStatuses.Pending
-                                 && a.BorrowRequest.Status == BorrowRequestStatuses.Pending, ct);
+            dashboard.PendingApprovals = await _uow.Repository<BorrowRequest>().QueryNoTracking()
+                .CountAsync(r => r.Status == BorrowRequestStatuses.Pending
+                                 && r.Class != null && r.Class.Instructor != null
+                                 && r.Class.Instructor.UserId == userId, ct);
         }
 
         if (scope.SeesAll || scope.IsLabStaff)
@@ -658,7 +701,18 @@ public class ReportService : IReportService
         foreach (var line in lines)
         {
             if (line.Type == InventoryTransactionTypes.Move && IsFoundAgain(line))
-                result.Add(new MovementLine { Type = InventoryTransactionTypes.Retire, QuantityChange = line.QuantityChange });
+                result.Add(new MovementLine
+                {
+                    TransactionId = line.TransactionId,
+                    Type = InventoryTransactionTypes.Retire,
+                    QuantityChange = line.QuantityChange,
+                    CreatedAt = line.CreatedAt,
+                    Reason = line.Reason,
+                    CabinetCode = line.CabinetCode,
+                    RoomName = line.RoomName,
+                    PerformedByName = line.PerformedByName,
+                    ItemCode = line.ItemCode,
+                });
             else if (line.Type != InventoryTransactionTypes.Move && !IsReceiptLine(line))
                 result.Add(line);
         }
@@ -669,15 +723,42 @@ public class ReportService : IReportService
         foreach (var move in lines
                      .Where(l => l.Type == InventoryTransactionTypes.Move && !IsFoundAgain(l))
                      .GroupBy(l => new { l.CreatedAt, l.ItemId }))
-            result.Add(new MovementLine { Type = moveType, QuantityChange = move.Sum(l => l.QuantityChange) });
+        {
+            var first = move.First();
+            result.Add(new MovementLine
+            {
+                TransactionId = first.TransactionId,
+                Type = moveType,
+                QuantityChange = move.Sum(l => l.QuantityChange),
+                CreatedAt = first.CreatedAt,
+                Reason = first.Reason,
+                CabinetCode = first.CabinetCode,
+                RoomName = first.RoomName,
+                PerformedByName = first.PerformedByName,
+                ItemCode = first.ItemCode,
+            });
+        }
 
         foreach (var receipt in lines.Where(IsReceiptLine).GroupBy(l => l.ReceiptId))
         {
+            var first = receipt.First();
             var change = receipt.Sum(l => l.QuantityChange);
             var type = InventoryTransactionTypes.Receipt;
             if (change < 0)
                 type = InventoryTransactionTypes.ReceiptCancel;
-            result.Add(new MovementLine { Type = type, QuantityChange = change });
+            result.Add(new MovementLine
+            {
+                TransactionId = first.TransactionId,
+                Type = type,
+                QuantityChange = change,
+                CreatedAt = first.CreatedAt,
+                ReceiptId = first.ReceiptId,
+                ReceiptCode = first.ReceiptCode,
+                CabinetCode = first.CabinetCode,
+                RoomName = first.RoomName,
+                PerformedByName = first.PerformedByName,
+                Reason = first.Reason,
+            });
         }
 
         return result.Where(l => l.QuantityChange != 0);
@@ -702,6 +783,10 @@ public class ReportService : IReportService
         {
             items = items.Where(i => rooms.Contains(i.Cabinet.RoomId));
             stocks = stocks.Where(s => rooms.Contains(s.Cabinet.RoomId));
+            // Include configured components with no stock yet, but not unrelated labs' catalog entries.
+            components = components.Where(c => c.LabRoomComponents.Any(l => rooms.Contains(l.RoomId))
+                                                || items.Any(i => i.ComponentId == c.ComponentId)
+                                                || stocks.Any(s => s.ComponentId == c.ComponentId));
         }
 
         if (query.CategoryId.HasValue)
@@ -820,7 +905,7 @@ public class ReportService : IReportService
         return prices.ToDictionary(p => p.ComponentId, p => p.UnitPrice ?? 0);
     }
 
-    private static IQueryable<BorrowRequest> FilterRequests(IQueryable<BorrowRequest> requests, Guid? roomId, Guid? classId)
+    internal static IQueryable<BorrowRequest> FilterRequests(IQueryable<BorrowRequest> requests, Guid? roomId, Guid? classId)
     {
         if (roomId.HasValue)
             requests = requests.Where(r => r.RoomId == roomId.Value);
@@ -829,6 +914,13 @@ public class ReportService : IReportService
             requests = requests.Where(r => r.ClassId == classId.Value);
 
         return requests;
+    }
+
+    /// <summary>Stock reports (stock, low stock, stock card, warranty) are for Admin and inventory managers only.</summary>
+    private static void EnsureSeesStock(ReportScope scope)
+    {
+        if (!scope.SeesAll)
+            throw new ForbiddenException("Chỉ Admin và quản lý kho được xem báo cáo tồn kho");
     }
 
     private static void EnsureSeesMoney(ReportScope scope)
@@ -924,5 +1016,224 @@ public class ReportService : IReportService
     /// due_date is the start (00:00 Vietnam time) of the last day to return, so a request is overdue only once that whole
     /// day has passed: due_date is before this moment.
     /// </summary>
+    public async Task<ExportFileResponse> ExportStockSummaryAsync(
+        StockSummaryQueryParams query, CancellationToken ct = default)
+    {
+        var page = await GetStockSummaryAsync(query, new PageParams { Page = 1, Size = 5000 }, ct);
+        return ExcelExport.BuildStockSummary(page.Items);
+    }
+
+    public async Task<InOutBalanceReportResponse> GetInOutBalanceAsync(
+        InOutBalanceQueryParams query, PageParams paging, CancellationToken ct = default)
+    {
+        var scope = await GetScopeAsync(ct);
+        EnsureSeesStock(scope);
+        var rooms = InventoryRooms(scope, query.RoomId);
+        var period = ReportPeriod.Create(query.FromDate, query.ToDate);
+
+        var compQuery = _uow.Repository<Component>().QueryNoTracking().Where(c => c.IsActive);
+        if (query.CategoryId.HasValue)
+            compQuery = compQuery.Where(c => c.CategoryId == query.CategoryId.Value);
+
+        if (!string.IsNullOrWhiteSpace(query.Search))
+        {
+            var term = query.Search.Trim();
+            compQuery = compQuery.Where(c =>
+                c.ComponentName.Contains(term)
+                || c.ComponentCode.Contains(term)
+                || (c.ShortCode != null && c.ShortCode.Contains(term)));
+        }
+
+        if (rooms != null)
+        {
+            var itemsInRooms = _uow.Repository<ComponentItem>().QueryNoTracking().Where(i => rooms.Contains(i.Cabinet.RoomId));
+            var stocksInRooms = _uow.Repository<ConsumableStock>().QueryNoTracking().Where(s => rooms.Contains(s.Cabinet.RoomId));
+            compQuery = compQuery.Where(c =>
+                c.LabRoomComponents.Any(l => rooms.Contains(l.RoomId))
+                || itemsInRooms.Any(i => i.ComponentId == c.ComponentId)
+                || stocksInRooms.Any(s => s.ComponentId == c.ComponentId));
+        }
+
+        var components = await compQuery
+            .OrderBy(c => c.ComponentName)
+            .Select(c => new
+            {
+                c.ComponentId,
+                Code = c.ShortCode ?? c.ComponentCode,
+                c.ComponentName,
+                CategoryName = c.Category != null ? c.Category.CategoryName : null,
+                c.Unit,
+                c.TrackingType,
+            })
+            .ToListAsync(ct);
+
+        if (components.Count == 0)
+        {
+            return new InOutBalanceReportResponse
+            {
+                FromDate = period.FromDate,
+                ToDate = period.ToDate,
+                TotalClosingValue = scope.SeesAll ? 0m : null,
+                Items = new PagedResult<InOutBalanceRowResponse>
+                {
+                    Items = new List<InOutBalanceRowResponse>(),
+                    PageNumber = paging.Page,
+                    PageSize = paging.Size,
+                    TotalCount = 0,
+                },
+            };
+        }
+
+        var componentIds = components.Select(c => c.ComponentId).ToList();
+
+        var txQuery = _uow.Repository<InventoryTransaction>().QueryNoTracking()
+            .Where(t => componentIds.Contains(t.ComponentId));
+        if (rooms != null)
+            txQuery = txQuery.Where(t => t.CabinetId != null && rooms.Contains(t.Cabinet!.RoomId));
+
+        var openingMap = await txQuery
+            .Where(t => t.CreatedAt < period.FromUtc)
+            .GroupBy(t => t.ComponentId)
+            .Select(g => new { ComponentId = g.Key, Qty = g.Sum(t => t.QuantityChange) })
+            .ToDictionaryAsync(x => x.ComponentId, x => x.Qty, ct);
+
+        var periodTx = await txQuery
+            .Where(t => t.CreatedAt >= period.FromUtc && t.CreatedAt < period.ToExclusiveUtc)
+            .Select(t => new
+            {
+                t.ComponentId,
+                Line = new MovementLine
+                {
+                    Type = t.Type,
+                    QuantityChange = t.QuantityChange,
+                    ItemId = t.ItemId,
+                    ReceiptId = t.ReceiptId,
+                    CreatedAt = t.CreatedAt,
+                    Reason = t.Reason,
+                },
+            })
+            .ToListAsync(ct);
+
+        var periodMap = periodTx
+            .GroupBy(x => x.ComponentId)
+            .ToDictionary(
+                g => g.Key,
+                g =>
+                {
+                    var net = NetMovements(g.Select(x => x.Line).ToList(), rooms != null).ToList();
+                    var inQty = net.Where(m => m.QuantityChange > 0).Sum(m => m.QuantityChange);
+                    var outQty = -net.Where(m => m.QuantityChange < 0).Sum(m => m.QuantityChange);
+                    return (InQty: inQty, OutQty: outQty);
+                });
+
+        Dictionary<Guid, decimal>? priceMap = null;
+        if (scope.SeesAll)
+        {
+            var latestPrices = await CompletedReceiptItems()
+                .Where(ri => componentIds.Contains(ri.ComponentId))
+                .Select(ri => new { ri.ComponentId, ri.UnitPrice, ri.Receipt.ReceivedAt })
+                .ToListAsync(ct);
+
+            priceMap = latestPrices
+                .GroupBy(x => x.ComponentId)
+                .ToDictionary(
+                    g => g.Key,
+                    g => g.OrderByDescending(x => x.ReceivedAt).First().UnitPrice);
+        }
+
+        var rows = new List<InOutBalanceRowResponse>(components.Count);
+        foreach (var c in components)
+        {
+            var opening = openingMap.GetValueOrDefault(c.ComponentId, 0);
+            var (inQty, outQty) = periodMap.GetValueOrDefault(c.ComponentId, (0, 0));
+            var closing = opening + inQty - outQty;
+
+            if (query.OnlyWithActivity && opening == 0 && inQty == 0 && outQty == 0 && closing == 0)
+                continue;
+
+            decimal? unitPrice = null;
+            decimal? closingValue = null;
+            if (priceMap != null && priceMap.TryGetValue(c.ComponentId, out var p))
+            {
+                unitPrice = p;
+                closingValue = Math.Max(0, closing) * p;
+            }
+            else if (scope.SeesAll)
+            {
+                unitPrice = 0m;
+                closingValue = 0m;
+            }
+
+            rows.Add(new InOutBalanceRowResponse
+            {
+                ComponentId = c.ComponentId,
+                ComponentCode = c.Code,
+                ComponentName = c.ComponentName,
+                CategoryName = c.CategoryName,
+                Unit = c.Unit,
+                TrackingType = c.TrackingType,
+                OpeningQty = opening,
+                InQty = inQty,
+                OutQty = outQty,
+                ClosingQty = closing,
+                UnitPrice = unitPrice,
+                ClosingValue = closingValue,
+            });
+        }
+
+        var totalOpening = rows.Sum(r => r.OpeningQty);
+        var totalIn = rows.Sum(r => r.InQty);
+        var totalOut = rows.Sum(r => r.OutQty);
+        var totalClosing = rows.Sum(r => r.ClosingQty);
+        decimal? totalValue = scope.SeesAll ? rows.Sum(r => r.ClosingValue ?? 0m) : null;
+
+        var pageSize = Math.Clamp(paging.Size, 1, 5000);
+        var pageNumber = Math.Clamp(paging.Page, 1, int.MaxValue / pageSize);
+        var pageItems = rows
+            .Skip((pageNumber - 1) * pageSize)
+            .Take(pageSize)
+            .ToList();
+
+        return new InOutBalanceReportResponse
+        {
+            FromDate = period.FromDate,
+            ToDate = period.ToDate,
+            TotalOpeningQty = totalOpening,
+            TotalInQty = totalIn,
+            TotalOutQty = totalOut,
+            TotalClosingQty = totalClosing,
+            TotalClosingValue = totalValue,
+            Items = new PagedResult<InOutBalanceRowResponse>
+            {
+                Items = pageItems,
+                PageNumber = pageNumber,
+                PageSize = pageSize,
+                TotalCount = rows.Count,
+            },
+        };
+    }
+
+    public async Task<ExportFileResponse> ExportInOutBalanceAsync(
+        InOutBalanceQueryParams query, CancellationToken ct = default)
+    {
+        var scope = await GetScopeAsync(ct);
+        var report = await GetInOutBalanceAsync(query, new PageParams { Page = 1, Size = 5000 }, ct);
+        return ExcelExport.BuildInOutBalance(report, scope.SeesAll);
+    }
+
+    public async Task<ExportFileResponse> ExportLossesAsync(
+        ReportPeriodQueryParams query, CancellationToken ct = default)
+    {
+        var report = await GetLossesAsync(query, ct);
+        return ExcelExport.BuildLosses(report);
+    }
+
+    public async Task<ExportFileResponse> ExportOverdueBorrowsAsync(
+        OverdueBorrowQueryParams query, CancellationToken ct = default)
+    {
+        var page = await GetOverdueBorrowsAsync(query, new PageParams { Page = 1, Size = 5000 }, ct);
+        return ExcelExport.BuildOverdueBorrows(page.Items);
+    }
+
     private static DateTime OverdueBefore(DateTime now) => now.AddDays(-1);
 }

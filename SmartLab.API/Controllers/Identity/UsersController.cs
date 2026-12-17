@@ -1,4 +1,4 @@
-using Microsoft.AspNetCore.Authorization;
+﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SmartLab.BLL.Common;
 using SmartLab.BLL.Constants;
@@ -93,6 +93,35 @@ public class UsersController : ControllerBase
     {
         await _activationService.ResendAsync(id, ct);
         return Ok(ApiResponse.Ok("Đã gửi lại email kích hoạt"));
+    }
+
+    /// <summary>
+    /// Kích hoạt thủ công tài khoản đang chờ kích hoạt (không cần email): Admin đặt mật khẩu tạm và đưa trực tiếp cho
+    /// người dùng, người dùng phải đổi mật khẩu ở lần đăng nhập đầu. Link trong email cũ hết hiệu lực.
+    /// </summary>
+    [HttpPost("{id:guid}/activate")]
+    [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> Activate(Guid id, [FromBody] ActivateUserRequest request, CancellationToken ct)
+    {
+        await _activationService.ActivateByAdminAsync(id, request, ct);
+        return Ok(ApiResponse.Ok("Đã kích hoạt tài khoản"));
+    }
+
+    /// <summary>
+    /// Kích hoạt cùng lúc mọi sinh viên đang chờ kích hoạt của một lớp: Admin đặt một mật khẩu tạm chung, sinh viên phải
+    /// đổi mật khẩu ở lần đăng nhập đầu. Tài khoản bị khóa hoặc đã hoạt động giữ nguyên.
+    /// </summary>
+    [HttpPost("activate-class/{classId:guid}")]
+    [ProducesResponseType(typeof(ApiResponse<ActivateClassResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> ActivateClass(Guid classId, [FromBody] ActivateUserRequest request, CancellationToken ct)
+    {
+        var result = await _activationService.ActivateClassAsync(classId, request, ct);
+        return Ok(ApiResponse<ActivateClassResponse>.Ok(result, $"Đã kích hoạt {result.Activated} tài khoản"));
     }
 
     /// <summary>

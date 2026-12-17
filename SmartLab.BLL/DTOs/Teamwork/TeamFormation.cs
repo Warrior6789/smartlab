@@ -15,10 +15,8 @@ public class TeamFormationResponse
 {
     public Guid ClassId { get; set; }
     public string ClassCode { get; set; } = string.Empty;
-    public string Status { get; set; } = string.Empty;
     public int? MinTeamSize { get; set; }
     public int? MaxTeamSize { get; set; }
-    public DateTime? OpenedAt { get; set; }
     public DateTime? Deadline { get; set; }
     /// <summary>The team size is set and the deadline has not passed: students may create, invite, accept and leave.</summary>
     public bool StudentsCanChangeTeams { get; set; }
@@ -28,6 +26,8 @@ public class TeamFormationResponse
 
     public int StudyingStudents { get; set; }
     public int TeamCount { get; set; }
+    /// <summary>Most teams students may create (studying students ÷ MinTeamSize); null while the team size is not set.</summary>
+    public int? MaxTeamCount { get; set; }
     public int UnassignedCount { get; set; }
     /// <summary>Teams with fewer Accepted members than MinTeamSize.</summary>
     public int UnderMinTeamCount { get; set; }
@@ -108,8 +108,8 @@ public class AutoAssignPreviewResponse
     public IReadOnlyList<AutoAssignExistingTeam> ExistingTeams { get; set; } = Array.Empty<AutoAssignExistingTeam>();
     public IReadOnlyList<AutoAssignNewTeam> NewTeams { get; set; } = Array.Empty<AutoAssignNewTeam>();
     public IReadOnlyList<AutoAssignMerge> Merges { get; set; } = Array.Empty<AutoAssignMerge>();
-    /// <summary>True when applying the preview needs AllowExceedMax = true.</summary>
-    public bool RequiresExceedMax { get; set; }
+    /// <summary>Students the plan leaves without a team: too few for a new team of the minimum size and every team is full.</summary>
+    public IReadOnlyList<TeamFormationStudentItem> UnplacedStudents { get; set; } = Array.Empty<TeamFormationStudentItem>();
     public IReadOnlyList<string> Warnings { get; set; } = Array.Empty<string>();
 }
 

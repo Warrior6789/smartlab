@@ -53,8 +53,20 @@ public interface IBorrowNotifier
     /// <summary>The due date is tomorrow and components are still out.</summary>
     Task DueSoonAsync(Guid borrowRequestId, CancellationToken ct = default);
 
+    /// <summary>Today is the due date and components are still out.</summary>
+    Task DueTodayAsync(Guid borrowRequestId, CancellationToken ct = default);
+
     /// <summary>The due date has passed by <paramref name="daysOverdue"/> days and components are still out.</summary>
     Task OverdueAsync(Guid borrowRequestId, int daysOverdue, CancellationToken ct = default);
+
+    /// <summary>Alerts assigned lab staff to contact the borrower of an overdue request.</summary>
+    Task OverdueStaffAlertAsync(Guid borrowRequestId, int daysOverdue, CancellationToken ct = default);
+
+    /// <summary>Escalates an overdue request to the class lecturer when it stays unreturned.</summary>
+    Task OverdueLecturerAlertAsync(Guid borrowRequestId, int daysOverdue, CancellationToken ct = default);
+
+    /// <summary>Notifies the borrower that staff closed the unreturned request as lost.</summary>
+    Task ClosedAsLostAsync(Guid borrowRequestId, string reason, CancellationToken ct = default);
 
     /// <summary>Cancelled by staff; the reason is in RejectReason.</summary>
     Task CancelledByStaffAsync(Guid borrowRequestId, CancellationToken ct = default);
@@ -89,10 +101,4 @@ public interface IBorrowNotifier
 
     /// <summary>The goods of an approved return slip must be brought tomorrow.</summary>
     Task ReturnSlipTomorrowAsync(Guid returnSlipId, CancellationToken ct = default);
-
-    /// <summary>The borrower asked to extend the due date: tells the lecturer of the class.</summary>
-    Task ExtensionRequestedAsync(Guid extensionId, CancellationToken ct = default);
-
-    /// <summary>The lecturer approved (new due date) or rejected (reason) an extension: tells the borrower.</summary>
-    Task ExtensionReviewedAsync(Guid extensionId, CancellationToken ct = default);
 }

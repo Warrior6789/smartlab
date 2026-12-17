@@ -11,7 +11,8 @@ public class ResetPasswordRequestValidator : AbstractValidator<ResetPasswordRequ
 
         RuleFor(x => x.Email)
             .NotEmpty().WithMessage("Email là bắt buộc")
-            .EmailAddress().WithMessage("Email không hợp lệ");
+            .MaximumLength(255).WithMessage("Email tối đa 255 ký tự")
+            .Matches(@"^[^\s@]+@[^\s@]+\.[^\s@]+$").WithMessage("Email không hợp lệ");
 
         RuleFor(x => x.Code)
             .NotEmpty().WithMessage("Mã xác thực là bắt buộc")

@@ -1,4 +1,5 @@
 using SmartLab.BLL.Common;
+using SmartLab.BLL.DTOs.Common;
 using SmartLab.BLL.DTOs.Inventory;
 
 namespace SmartLab.BLL.Interfaces.Inventory;
@@ -18,6 +19,9 @@ public interface IInventoryAuditService
     /// <summary>Starts counting one cabinet. One open (InProgress or Submitted) audit per cabinet at a time.</summary>
     Task<InventoryAuditDetailResponse> StartAuditAsync(StartInventoryAuditRequest request, CancellationToken ct = default);
 
+    /// <summary>Saves the counting halfway (InProgress only) so it can be continued later; stock is not touched.</summary>
+    Task<AuditDraftResponse> SaveDraftAsync(Guid auditId, SaveInventoryAuditDraftRequest request, CancellationToken ct = default);
+
     /// <summary>Sends the count for approval (InProgress → Submitted). Stock is not touched yet.</summary>
     Task<InventoryAuditDetailResponse> SubmitAuditAsync(Guid auditId, SubmitInventoryAuditRequest request, CancellationToken ct = default);
 
@@ -33,4 +37,7 @@ public interface IInventoryAuditService
 
     /// <summary>Discards an InProgress audit (nothing was written to stock yet).</summary>
     Task CancelAuditAsync(Guid auditId, CancellationToken ct = default);
+
+    /// <summary>Exports an audit checklist or report to Excel.</summary>
+    Task<ExportFileResponse> ExportAuditAsync(Guid auditId, CancellationToken ct = default);
 }

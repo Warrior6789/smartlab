@@ -8,6 +8,4 @@ public static class RoleNames
     public const string InventoryManager = "InventoryManager";
     public const string Lecturer = "Lecturer";
     public const string Student = "Student";
-
-    public static readonly IReadOnlyList<string> All = new[] { Admin, LabStaff, InventoryManager, Lecturer, Student };
 }

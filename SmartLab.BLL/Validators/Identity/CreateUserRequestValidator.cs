@@ -7,7 +7,7 @@ namespace SmartLab.BLL.Validators.Identity;
 public class CreateUserRequestValidator : AbstractValidator<CreateUserRequest>
 {
     private static readonly string[] AllowedRoles =
-        { RoleNames.LabStaff, RoleNames.InventoryManager, RoleNames.Lecturer };
+        { RoleNames.LabStaff, RoleNames.InventoryManager, RoleNames.Lecturer, RoleNames.Student };
 
     public CreateUserRequestValidator()
     {
@@ -21,7 +21,7 @@ public class CreateUserRequestValidator : AbstractValidator<CreateUserRequest>
         RuleFor(x => x.Email)
             .NotEmpty().WithMessage("Email là bắt buộc")
             .MaximumLength(255).WithMessage("Email tối đa 255 ký tự")
-            .EmailAddress().WithMessage("Email không hợp lệ");
+            .Matches(@"^[^\s@]+@[^\s@]+\.[^\s@]+$").WithMessage("Email không hợp lệ");
 
         RuleFor(x => x.Password)
             .NotEmpty().WithMessage("Mật khẩu là bắt buộc")
@@ -53,6 +53,22 @@ public class CreateUserRequestValidator : AbstractValidator<CreateUserRequest>
 
             RuleFor(x => x.AcademicTitle)
                 .MaximumLength(50).WithMessage("Học hàm/học vị tối đa 50 ký tự");
+        });
+
+        When(x => x.Role == RoleNames.Student, () =>
+        {
+            RuleFor(x => x.StudentCode)
+                .NotEmpty().WithMessage("Mã sinh viên là bắt buộc với role Student")
+                .MaximumLength(20).WithMessage("Mã sinh viên tối đa 20 ký tự")
+                .Matches(@"^[A-Za-z0-9]+$").WithMessage("Mã sinh viên chỉ gồm chữ và số");
+
+            RuleFor(x => x.Major)
+                .MaximumLength(100).WithMessage("Chuyên ngành tối đa 100 ký tự")
+                .When(x => !string.IsNullOrWhiteSpace(x.Major));
+
+            RuleFor(x => x.Cohort)
+                .MaximumLength(20).WithMessage("Khóa tối đa 20 ký tự")
+                .When(x => !string.IsNullOrWhiteSpace(x.Cohort));
         });
     }
 }

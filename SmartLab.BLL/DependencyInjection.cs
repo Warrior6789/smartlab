@@ -119,6 +119,7 @@ public static class DependencyInjection
         services.AddScoped<IComponentImageService, ComponentImageService>();
         services.AddScoped<ITutorialService, TutorialService>();
         services.AddScoped<IStockReceiptService, StockReceiptService>();
+        services.AddScoped<IStockDisposalService, StockDisposalService>();
         services.AddScoped<IInventoryTransactionService, InventoryTransactionService>();
         services.AddScoped<IInventoryAuditService, InventoryAuditService>();
 
@@ -135,7 +136,6 @@ public static class DependencyInjection
         services.AddScoped<IBorrowNotifier, BorrowNotifier>();
         services.AddScoped<IBorrowRequestService, BorrowRequestService>();
         services.AddScoped<IBorrowReminderService, BorrowReminderService>();
-        services.AddScoped<IBorrowExtensionService, BorrowExtensionService>();
         services.AddScoped<IReturnSlipService, ReturnSlipService>();
         services.AddHostedService<BorrowReminderWorker>();
         services.AddHostedService<BorrowOverdueWorker>();

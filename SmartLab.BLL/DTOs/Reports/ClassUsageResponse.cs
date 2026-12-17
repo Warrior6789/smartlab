@@ -8,6 +8,9 @@ public class ClassUsageResponse
     /// <summary>Requests with at least one line issued in the period.</summary>
     public int RequestCount { get; set; }
 
+    /// <summary>Distinct teams with at least one request issued in the period; several requests of one team count once.</summary>
+    public int TeamCount { get; set; }
+
     public int IssuedQuantity { get; set; }
     /// <summary>Returned in the period.</summary>
     public int ReturnedQuantity { get; set; }

@@ -7,7 +7,6 @@ namespace SmartLab.BLL.External.Ai;
 /// </summary>
 public static class ComponentAdvicePrompt
 {
-    private const int CatalogDescriptionMaxLength = 150;
 
     public const string SystemPrompt =
         "Bạn là trợ lý phòng lab IoT của một trường đại học. Đọc mô tả project của một nhóm sinh viên " +
@@ -79,17 +78,5 @@ public static class ComponentAdvicePrompt
                 .Append(item.ComponentName).Append(" | ")
                 .Append(item.Available).Append(' ').AppendLine(item.Unit);
         }
-    }
-
-    private static string ShortDescription(string? description)
-    {
-        if (string.IsNullOrWhiteSpace(description))
-            return string.Empty;
-
-        var oneLine = description.ReplaceLineEndings(" ").Trim();
-        if (oneLine.Length <= CatalogDescriptionMaxLength)
-            return oneLine;
-
-        return oneLine[..CatalogDescriptionMaxLength] + "...";
     }
 }

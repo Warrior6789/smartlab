@@ -14,12 +14,19 @@ namespace SmartLab.BLL.Services.Settings;
 public class SystemSettingService : ISystemSettingService
 {
     private const int MaxDaysOrTimes = 365;
+    private const int MaxSupplementaryTimes = 50;
+    private const int DefaultDaysBeforeEnd = 7;
+    private const int DefaultCutoffDaysBeforeDue = 3;
 
     /// <summary>Keys Admin can change, in display order, with the description saved on a new row.</summary>
     private static readonly Dictionary<string, string> EditableKeys = new()
     {
         [SystemSettingKeys.BorrowDaysBeforeSemesterEnd] = "Hạn trả linh kiện sớm hơn ngày kết thúc học kỳ bao nhiêu ngày",
+        [SystemSettingKeys.BorrowCutoffDaysBeforeDue] = "Ngừng nhận đơn mượn mới và mượn thêm trước hạn trả bao nhiêu ngày",
+        [SystemSettingKeys.SupplementaryBorrowMaxTimes] = "Số lần gửi đơn mượn thêm tối đa cho mỗi đề tài (0 = không cho mượn thêm)",
         [SystemSettingKeys.BorrowReminderHour] = "Giờ (0-23, giờ Việt Nam) gửi email nhắc hạn trả mỗi ngày",
+        [SystemSettingKeys.BorrowOverdueStaffAlertDays] = "Sau bao nhiêu ngày quá hạn thì cảnh báo nhân viên lab liên hệ sinh viên",
+        [SystemSettingKeys.BorrowOverdueLecturerAlertDays] = "Sau bao nhiêu ngày quá hạn thì báo giảng viên phụ trách lớp",
         [SystemSettingKeys.ClassMaxStudentsLimit] = "Sĩ số tối đa được phép đặt cho một lớp",
         [SystemSettingKeys.ClassDefaultMaxStudents] = "Sĩ số mặc định khi tạo lớp mà không nhập sĩ số",
     };
@@ -107,10 +114,17 @@ public class SystemSettingService : ISystemSettingService
             if (number < 0 || number > 23)
                 throw new BadRequestException("Giờ gửi nhắc phải từ 0 đến 23");
         }
-        else if (key == SystemSettingKeys.BorrowDaysBeforeSemesterEnd)
+        else if (key == SystemSettingKeys.BorrowDaysBeforeSemesterEnd || key == SystemSettingKeys.BorrowCutoffDaysBeforeDue)
         {
             if (number < 0 || number > MaxDaysOrTimes)
                 throw new BadRequestException($"Giá trị phải từ 0 đến {MaxDaysOrTimes}");
+
+            await EnsureBorrowWindowAsync(key, number, ct);
+        }
+        else if (key == SystemSettingKeys.SupplementaryBorrowMaxTimes)
+        {
+            if (number < 0 || number > MaxSupplementaryTimes)
+                throw new BadRequestException($"Số lần mượn thêm tối đa phải từ 0 đến {MaxSupplementaryTimes}");
         }
         else if (key == SystemSettingKeys.ClassMaxStudentsLimit)
         {
@@ -133,6 +147,54 @@ public class SystemSettingService : ISystemSettingService
         }
 
         return number.ToString();
+    }
+
+    /// <summary>
+    /// The last day to send a borrow request is the semester end minus both day settings. For every open semester
+    /// that day must still fall inside the semester, or students of that semester could never borrow.
+    /// </summary>
+    private async Task EnsureBorrowWindowAsync(string key, int number, CancellationToken ct)
+    {
+        int daysBeforeEnd;
+        int cutoffDays;
+        if (key == SystemSettingKeys.BorrowDaysBeforeSemesterEnd)
+        {
+            daysBeforeEnd = number;
+            cutoffDays = await CurrentDaysAsync(SystemSettingKeys.BorrowCutoffDaysBeforeDue, DefaultCutoffDaysBeforeDue, ct);
+        }
+        else
+        {
+            daysBeforeEnd = await CurrentDaysAsync(SystemSettingKeys.BorrowDaysBeforeSemesterEnd, DefaultDaysBeforeEnd, ct);
+            cutoffDays = number;
+        }
+
+        var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(7));
+        var semesters = await _uow.Repository<Semester>().QueryNoTracking()
+            .Where(s => s.IsActive && s.EndDate >= today)
+            .OrderBy(s => s.StartDate)
+            .Select(s => new { s.SemesterCode, s.StartDate, s.EndDate })
+            .ToListAsync(ct);
+
+        foreach (var semester in semesters)
+        {
+            var lastBorrowDay = semester.EndDate.AddDays(-(daysBeforeEnd + cutoffDays));
+            if (lastBorrowDay < semester.StartDate)
+            {
+                var length = semester.EndDate.DayNumber - semester.StartDate.DayNumber;
+                throw new BadRequestException(
+                    $"Với giá trị này, kỳ {semester.SemesterCode} ngừng nhận đơn mượn từ {lastBorrowDay:dd/MM/yyyy}, trước cả ngày bắt đầu kỳ ({semester.StartDate:dd/MM/yyyy}). " +
+                    $"Tổng \"hạn trả trước hết kỳ\" và \"ngừng nhận đơn trước hạn trả\" không được vượt quá {length} ngày (độ dài kỳ này)");
+            }
+        }
+    }
+
+    private async Task<int> CurrentDaysAsync(string key, int fallback, CancellationToken ct)
+    {
+        var value = await SystemSettingValues.GetIntAsync(_uow, key, ct);
+        if (value == null || value < 0)
+            return fallback;
+
+        return value.Value;
     }
 
     private static SystemSettingResponse ToResponse(string key, SystemSetting? row)

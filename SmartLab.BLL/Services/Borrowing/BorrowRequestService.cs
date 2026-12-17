@@ -1,4 +1,4 @@
-using System.Linq.Expressions;
+﻿using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Npgsql;
@@ -10,6 +10,7 @@ using SmartLab.BLL.DTOs.IssueReports;
 using SmartLab.BLL.External.Ai;
 using SmartLab.BLL.External.CurrentUser;
 using SmartLab.BLL.External.Storage;
+using SmartLab.BLL.Interfaces.AuditLogs;
 using SmartLab.BLL.Interfaces.Borrowing;
 using SmartLab.BLL.Interfaces.IssueReports;
 using SmartLab.BLL.Interfaces.Notifications;
@@ -43,12 +44,14 @@ public class BorrowRequestService : IBorrowRequestService
     private readonly IBorrowNotifier _notifier;
     private readonly IIssueReportBorrowingIntegration _issueReports;
     private readonly IChangeBroadcaster _changes;
+    private readonly IAuditLogger _auditLogger;
     private readonly ILogger<BorrowRequestService> _logger;
 
     public BorrowRequestService(
         IUnitOfWork uow, ICurrentUserService currentUser, IFileStorage fileStorage,
         IStudentCardChecker cardChecker, IBorrowNotifier notifier,
-        IIssueReportBorrowingIntegration issueReports, IChangeBroadcaster changes, ILogger<BorrowRequestService> logger)
+        IIssueReportBorrowingIntegration issueReports, IChangeBroadcaster changes,
+        IAuditLogger auditLogger, ILogger<BorrowRequestService> logger)
     {
         _uow = uow;
         _currentUser = currentUser;
@@ -57,6 +60,7 @@ public class BorrowRequestService : IBorrowRequestService
         _notifier = notifier;
         _issueReports = issueReports;
         _changes = changes;
+        _auditLogger = auditLogger;
         _logger = logger;
     }
 
@@ -75,6 +79,19 @@ public class BorrowRequestService : IBorrowRequestService
         return ToPagedResponses(Filter(requests, query), paging, ct);
     }
 
+    public Task<PagedResult<BorrowRequestResponse>> GetTeachingRequestsAsync(
+        BorrowRequestQueryParams query, PageParams paging, CancellationToken ct = default)
+    {
+        var requests = _uow.Repository<BorrowRequest>().QueryNoTracking();
+        if (!_currentUser.IsInRole(RoleNames.Admin))
+        {
+            var userId = _currentUser.UserId ?? throw new UnauthorizedException();
+            requests = requests.Where(r => r.Class != null && r.Class.Instructor != null && r.Class.Instructor.UserId == userId);
+        }
+
+        return ToPagedResponses(Filter(requests, query), paging, ct);
+    }
+
     public Task<PagedResult<BorrowRequestResponse>> GetRequestsAsync(
         BorrowRequestQueryParams query, PageParams paging, CancellationToken ct = default)
     {
@@ -87,6 +104,34 @@ public class BorrowRequestService : IBorrowRequestService
         }
 
         return ToPagedResponses(Filter(requests, query), paging, ct);
+    }
+
+    public async Task<List<OtherLabRequestResponse>> FindInOtherLabsAsync(string? search, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(search) || _currentUser.IsInRole(RoleNames.Admin))
+            return new List<OtherLabRequestResponse>();
+
+        var myRooms = MyRoomIds();
+        var open = new[]
+        {
+            BorrowRequestStatuses.Approved, BorrowRequestStatuses.Ready,
+            BorrowRequestStatuses.Borrowing, BorrowRequestStatuses.Overdue,
+        };
+        var requests = _uow.Repository<BorrowRequest>().QueryNoTracking()
+            .Where(r => !myRooms.Contains(r.RoomId) && open.Contains(r.Status));
+
+        return await Filter(requests, new BorrowRequestQueryParams { Search = search })
+            .OrderBy(r => r.Room.RoomCode).ThenBy(r => r.RequestCode)
+            .Take(5)
+            .Select(r => new OtherLabRequestResponse
+            {
+                RequestCode = r.RequestCode,
+                Status = r.Status,
+                StudentCode = r.Requester.StudentProfile != null ? r.Requester.StudentProfile.StudentCode : null,
+                RoomCode = r.Room.RoomCode,
+                RoomName = r.Room.RoomName,
+            })
+            .ToListAsync(ct);
     }
 
     public async Task<BorrowRequestDetailResponse> GetRequestByIdAsync(Guid borrowRequestId, CancellationToken ct = default)
@@ -120,7 +165,10 @@ public class BorrowRequestService : IBorrowRequestService
                        DueDate = r.DueDate,
                        ReturnedAt = r.ReturnedAt,
                        ItemCount = r.BorrowItems.Select(i => i.ComponentId).Distinct().Count(),
+                       HasLostItems = r.BorrowItems.Any(i => i.Status == BorrowItemStatuses.Lost),
+                       AllItemsLost = r.BorrowItems.Any() && r.BorrowItems.All(i => i.Status == BorrowItemStatuses.Lost),
                        Purpose = r.Purpose,
+                       IsSupplementary = r.Purpose != null && r.Purpose.StartsWith(BorrowPurposes.SupplementaryPrefix),
                        RejectReason = r.RejectReason,
                        Items = r.BorrowItems
                            .OrderBy(i => i.Component.ComponentCode).ThenBy(i => i.BorrowItemId)
@@ -137,6 +185,7 @@ public class BorrowRequestService : IBorrowRequestService
                                ComponentItemId = i.ComponentItemId,
                                ItemCode = i.ComponentItem != null ? i.ComponentItem.ItemCode : null,
                                SerialNumber = i.ComponentItem != null ? i.ComponentItem.SerialNumber : null,
+                               CabinetCode = i.ComponentItem != null ? i.ComponentItem.Cabinet.CabinetCode : null,
                                IssuedAt = i.IssuedAt,
                                ReturnedAt = i.ReturnedAt,
                                ReturnedQuantity = i.ReturnedQuantity,
@@ -172,40 +221,10 @@ public class BorrowRequestService : IBorrowRequestService
                                TakenAt = p.TakenAt,
                            })
                            .ToList(),
-                       Approvals = r.BorrowApprovals
-                           .OrderBy(a => a.StepNo)
-                           .Select(a => new BorrowApprovalResponse
-                           {
-                               StepNo = a.StepNo,
-                               ApproverRole = a.ApproverRole,
-                               ApproverId = a.ApproverId,
-                               ApproverName = a.Approver.FullName,
-                               Status = a.Status,
-                               Comment = a.Comment,
-                               DecidedAt = a.DecidedAt,
-                           })
-                           .ToList(),
-                       Extensions = r.BorrowExtensions
-                           .OrderBy(e => e.CreatedAt)
-                           .Select(e => new BorrowExtensionResponse
-                           {
-                               ExtensionId = e.ExtensionId,
-                               BorrowRequestId = e.BorrowRequestId,
-                               RequestCode = r.RequestCode,
-                               RequesterName = r.Requester.FullName,
-                               ClassCode = r.Class != null ? r.Class.ClassCode : null,
-                               ProjectTitle = r.Project != null ? r.Project.Title : null,
-                               OldDueDate = e.OldDueDate,
-                               NewDueDate = e.NewDueDate,
-                               Reason = e.Reason,
-                               Status = e.Status,
-                               ReviewedBy = e.ReviewedBy,
-                               ReviewedByName = e.ReviewedByNavigation != null ? e.ReviewedByNavigation.FullName : null,
-                               ReviewComment = e.ReviewComment,
-                               CreatedAt = e.CreatedAt,
-                               ReviewedAt = e.ReviewedAt,
-                           })
-                           .ToList(),
+                       ReviewedBy = r.ReviewedBy,
+                       ReviewedByName = r.ReviewedByNavigation != null ? r.ReviewedByNavigation.FullName : null,
+                       ReviewedAt = r.ReviewedAt,
+                       ReviewComment = r.ReviewComment,
                        ReturnSlips = r.BorrowReturnSlips
                            .OrderByDescending(s => s.CreatedAt).ThenBy(s => s.ReturnSlipId)
                            .Select(s => new ReturnSlipSummaryResponse
@@ -234,7 +253,7 @@ public class BorrowRequestService : IBorrowRequestService
         using var buffer = new MemoryStream();
         await request.File.CopyToAsync(buffer, ct);
 
-        var reading = await _cardChecker.ReadAsync(buffer.ToArray(), request.File.ContentType, ct);
+        var reading = await _cardChecker.ReadAsync(buffer.ToArray(), ImageFiles.MimeType(request.File), ct);
         var isCard = reading?.IsStudentCard == true;
         return new StudentCardReadResponse
         {
@@ -287,11 +306,21 @@ public class BorrowRequestService : IBorrowRequestService
         string? aiDetail = null;
         if (photoType == HandoverPhotoTypes.Issue)
         {
-            var lines = await LoadPhotoLinesAsync(borrowRequestId, ct);
+            var lines = await LoadPhotoLinesAsync(borrowRequestId, BorrowItemStatuses.Pending, ct);
             var listed = lines.Select(l => new ListedComponent(l.ComponentCode, l.ComponentName)).ToList();
-            var reading = await _cardChecker.ReadHandoverAsync(bytes, request.File.ContentType, listed, ct);
+            var reading = await _cardChecker.ReadHandoverAsync(bytes, ImageFiles.MimeType(request.File), listed, ct);
             aiResult = CompareStudentCard(reading, info.StudentCode);
             aiDetail = HandoverPhotoCheck.ToDetail(reading, info.StudentCode, lines);
+        }
+        else if (photoType == HandoverPhotoTypes.Return && !request.SkipAi)
+        {
+            var lines = await LoadReturnPhotoLinesAsync(borrowRequestId, request.ReturnSlipId, ct);
+            if (lines.Count > 0)
+            {
+                var listed = lines.Select(l => new ListedComponent(l.ComponentCode, l.ComponentName)).ToList();
+                var reading = await _cardChecker.ReadHandoverAsync(bytes, ImageFiles.MimeType(request.File), listed, ct);
+                aiDetail = HandoverPhotoCheck.ToDetail(reading, info.StudentCode, lines);
+            }
         }
 
         StoredFile stored;
@@ -348,6 +377,7 @@ public class BorrowRequestService : IBorrowRequestService
             "Chỉ giao đồ cho đơn đã đủ hàng ở lab của đơn (Ready)", ct);
         var header = await GetHeaderAsync(borrowRequestId, ct);
         await EnsurePickupStaffAsync(header.RoomId, ct);
+        await EnsurePickupDayReachedAsync(borrowRequestId, now, ct);
 
         var photo = await _uow.Repository<BorrowHandoverPhoto>().Query()
                         .FirstOrDefaultAsync(p => p.PhotoId == request.PhotoId
@@ -466,12 +496,67 @@ public class BorrowRequestService : IBorrowRequestService
             .Where(r => r.BorrowRequestId == borrowRequestId)
             .ExecuteUpdateAsync(s => s.SetProperty(r => r.Status, BorrowRequestStatuses.Borrowing), ct);
 
+        await _auditLogger.AddAsync(AuditActions.IssueBorrow, nameof(BorrowRequest), borrowRequestId.ToString(),
+            newValue: new { header.RequestCode, OverrideReason = request.OverrideReason?.Trim() }, ct: ct);
+        await _uow.SaveChangesAsync(ct);
+
         await tx.CommitAsync(ct);
 
+        await RemoveUnusedIssuePhotosAsync(borrowRequestId, request.PhotoId, ct);
         await _notifier.IssuedAsync(borrowRequestId, ct);
         await _changes.BorrowRequestChangedAsync(borrowRequestId);
 
         return await GetRequestByIdAsync(borrowRequestId, ct);
+    }
+
+    public async Task DeletePhotoAsync(Guid borrowRequestId, Guid photoId, CancellationToken ct = default)
+    {
+        var photo = await _uow.Repository<BorrowHandoverPhoto>().Query()
+                        .Include(p => p.BorrowRequest)
+                        .FirstOrDefaultAsync(p => p.PhotoId == photoId && p.BorrowRequestId == borrowRequestId, ct)
+                    ?? throw new NotFoundException("Không tìm thấy ảnh của đơn này");
+        await EnsurePickupStaffAsync(photo.BorrowRequest.RoomId, ct);
+
+        if (photo.PhotoType == HandoverPhotoTypes.Issue)
+        {
+            if (photo.BorrowRequest.Status != BorrowRequestStatuses.Ready)
+                throw new ConflictException("Ảnh này đã dùng để bàn giao, không gỡ được");
+        }
+        else
+        {
+            var used = await _uow.Repository<BorrowItem>().QueryNoTracking()
+                           .AnyAsync(i => i.ReturnPhotoId == photoId, ct)
+                       || await _uow.Repository<IssueReport>().QueryNoTracking()
+                           .AnyAsync(r => r.ImageUrl == photo.PhotoUrl, ct);
+            if (used)
+                throw new ConflictException("Ảnh này đã dùng để ghi nhận trả, không gỡ được");
+        }
+
+        _uow.Repository<BorrowHandoverPhoto>().Remove(photo);
+        await _uow.SaveChangesAsync(ct);
+        await TryDeleteStoredFileAsync(photo.StorageKey);
+        await _changes.BorrowRequestChangedAsync(borrowRequestId);
+    }
+
+    /// <summary>
+    /// After the first handover only the photo it used is kept: photos taken again or left from a cancelled try are
+    /// removed with their files, so the request shows the one photo of the handover.
+    /// </summary>
+    private async Task RemoveUnusedIssuePhotosAsync(Guid borrowRequestId, Guid usedPhotoId, CancellationToken ct)
+    {
+        var unused = await _uow.Repository<BorrowHandoverPhoto>().Query()
+            .Where(p => p.BorrowRequestId == borrowRequestId
+                        && p.PhotoType == HandoverPhotoTypes.Issue
+                        && p.PhotoId != usedPhotoId)
+            .ToListAsync(ct);
+        if (unused.Count == 0)
+            return;
+
+        foreach (var photo in unused)
+            _uow.Repository<BorrowHandoverPhoto>().Remove(photo);
+        await _uow.SaveChangesAsync(ct);
+        foreach (var photo in unused)
+            await TryDeleteStoredFileAsync(photo.StorageKey);
     }
 
     /// <summary>
@@ -492,8 +577,10 @@ public class BorrowRequestService : IBorrowRequestService
         var header = await GetHeaderAsync(borrowRequestId, ct);
         await EnsurePickupStaffAsync(header.RoomId, ct);
 
-        if (request.ReturnSlipId != null)
-            await EnsureApprovedSlipAsync(request.ReturnSlipId.Value, borrowRequestId, ct);
+        if (request.ReturnSlipId == null)
+            throw new BadRequestException("Chỉ nhận trả theo phiếu trả của sinh viên đã được lab duyệt");
+        await EnsureApprovedSlipAsync(request.ReturnSlipId.Value, borrowRequestId, ct);
+        await EnsureLinesOnSlipAsync(request.ReturnSlipId.Value, request.Lines.Select(l => l.BorrowItemId).ToList(), ct);
 
         var photoOk = await _uow.Repository<BorrowHandoverPhoto>().QueryNoTracking()
             .AnyAsync(p => p.PhotoId == request.PhotoId
@@ -649,9 +736,12 @@ public class BorrowRequestService : IBorrowRequestService
         }
 
         await SaveStockChangesAsync(ct);
-        if (request.ReturnSlipId != null)
-            await CompleteSlipsAsync(s => s.ReturnSlipId == request.ReturnSlipId, userId, now, ct);
+        await CompleteSlipsAsync(s => s.ReturnSlipId == request.ReturnSlipId, userId, now, ct);
         await CloseWhenAllBackAsync(borrowRequestId, now, ct);
+
+        await _auditLogger.AddAsync(AuditActions.ReturnBorrow, nameof(BorrowRequest), borrowRequestId.ToString(),
+            newValue: new { LineCount = lineIds.Count }, ct: ct);
+        await _uow.SaveChangesAsync(ct);
 
         await tx.CommitAsync(ct);
 
@@ -661,53 +751,63 @@ public class BorrowRequestService : IBorrowRequestService
         return await GetRequestByIdAsync(borrowRequestId, ct);
     }
 
-    /// <summary>
-    /// Swaps a unit that broke during the loan (request being borrowed), with a Return photo of it. The broken unit is
-    /// confirmed as Damaged through Issue Reports (unit Retired, an Open report of it Confirmed) and its line closed. Then
-    /// a Pending replacement line of the same component is added from the request's lab when it has a free unit (ready
-    /// to hand over); labs never pass components to each other, so when that lab has none left there is no replacement
-    /// and the request becomes Returned if nothing else is out. Every lab is locked first, like approving, so the free
-    /// unit cannot be promised twice.
-    /// </summary>
-    public async Task<ReplaceDamagedResponse> ReplaceDamagedAsync(
-        Guid borrowRequestId, ReplaceDamagedRequest request, CancellationToken ct = default)
+    public async Task<BorrowRequestDetailResponse> CloseAsLostAsync(
+        Guid borrowRequestId, CloseBorrowLostRequest request, CancellationToken ct = default)
     {
         var now = DateTime.UtcNow;
+        var reason = request.Reason.Trim();
 
         await using var tx = await _uow.BeginTransactionAsync(ct);
 
-        await LockRequestAsync(borrowRequestId, BorrowedStatuses, "Chỉ đổi món hỏng cho đơn đang mượn", ct);
+        await LockRequestAsync(borrowRequestId, BorrowedStatuses, "Chỉ chốt mất cho đơn quá hạn", ct);
         var header = await GetHeaderAsync(borrowRequestId, ct);
         await EnsurePickupStaffAsync(header.RoomId, ct);
 
-        var photoUrl = await _uow.Repository<BorrowHandoverPhoto>().QueryNoTracking()
-                           .Where(p => p.PhotoId == request.PhotoId
-                                       && p.BorrowRequestId == borrowRequestId
-                                       && p.PhotoType == HandoverPhotoTypes.Return)
-                           .Select(p => p.PhotoUrl)
-                           .FirstOrDefaultAsync(ct)
-                       ?? throw new BadRequestException(
-                           "Không tìm thấy ảnh nhận trả của đơn này. Hãy chụp ảnh con bị hỏng trước khi đổi.");
+        var overdueBefore = OverdueBefore();
+        var isOverdue = await _uow.Repository<BorrowRequest>().QueryNoTracking()
+            .AnyAsync(r => r.BorrowRequestId == borrowRequestId
+                           && (r.Status == BorrowRequestStatuses.Overdue || r.DueDate < overdueBefore), ct);
+        if (!isOverdue)
+            throw new ConflictException("Chỉ chốt mất cho đơn đã quá hạn trả");
 
-        var result = await CloseBrokenLineAsync(borrowRequestId, header.RoomId, new RecordLoanIssueCommand
+        var issuedLines = await _uow.Repository<BorrowItem>().Query()
+            .Include(i => i.Component)
+            .Where(i => i.BorrowRequestId == borrowRequestId && i.Status == BorrowItemStatuses.Issued)
+            .ToListAsync(ct);
+
+        if (issuedLines.Count == 0)
+            throw new ConflictException("Đơn mượn không còn linh kiện đang mượn để chốt mất");
+
+        foreach (var line in issuedLines)
         {
-            BorrowItemId = request.BorrowItemId,
-            IssueType = IssueTypes.Damaged,
-            Description = $"Hỏng trong lúc mượn, đổi con khác cho đơn {header.RequestCode}",
-            ImageUrl = photoUrl,
-            Replace = true,
-        }, request.PhotoId, now, ct);
+            if (line.Component.TrackingType != ComponentTrackingTypes.Consumable && line.ComponentItemId != null)
+            {
+                await _issueReports.ConfirmReturnIssueAsync(new ConfirmBorrowingReturnIssueCommand
+                {
+                    BorrowItemId = line.BorrowItemId,
+                    IssueType = IssueTypes.Lost,
+                    Description = $"Chốt mất đơn {header.RequestCode}: {reason}",
+                }, ct);
+            }
+
+            line.ReturnedAt = now;
+            line.Status = BorrowItemStatuses.Lost;
+            line.ReturnedQuantity = 0;
+            line.ReturnCondition = ReturnConditions.Lost;
+        }
+
+        await _auditLogger.AddAsync(AuditActions.CloseBorrowLost, nameof(BorrowRequest), borrowRequestId.ToString(),
+            newValue: new { Reason = reason, ClosedLineCount = issuedLines.Count }, ct: ct);
+
+        await SaveStockChangesAsync(ct);
+        await CloseWhenAllBackAsync(borrowRequestId, now, ct);
 
         await tx.CommitAsync(ct);
 
-        await _notifier.ReplacementAsync(borrowRequestId, request.BorrowItemId, result.ReplacementBorrowItemId, ct);
+        await _notifier.ClosedAsLostAsync(borrowRequestId, reason, ct);
         await _changes.BorrowRequestChangedAsync(borrowRequestId);
 
-        return new ReplaceDamagedResponse
-        {
-            Request = await GetRequestByIdAsync(borrowRequestId, ct),
-            ReplacementBorrowItemId = result.ReplacementBorrowItemId,
-        };
+        return await GetRequestByIdAsync(borrowRequestId, ct);
     }
 
     public async Task<RecordLoanIssueResult> RecordLoanIssueAsync(RecordLoanIssueCommand command, CancellationToken ct = default)
@@ -725,7 +825,7 @@ public class BorrowRequestService : IBorrowRequestService
         var header = await GetHeaderAsync(borrowRequestId, ct);
         await EnsurePickupStaffAsync(header.RoomId, ct);
 
-        var result = await CloseBrokenLineAsync(borrowRequestId, header.RoomId, command, null, now, ct);
+        var result = await CloseBrokenLineAsync(borrowRequestId, header.RoomId, command, now, ct);
 
         await tx.CommitAsync(ct);
 
@@ -744,7 +844,7 @@ public class BorrowRequestService : IBorrowRequestService
     /// after locking the request and checking the staff.
     /// </summary>
     private async Task<RecordLoanIssueResult> CloseBrokenLineAsync(
-        Guid borrowRequestId, Guid roomId, RecordLoanIssueCommand command, Guid? returnPhotoId, DateTime now, CancellationToken ct)
+        Guid borrowRequestId, Guid roomId, RecordLoanIssueCommand command, DateTime now, CancellationToken ct)
     {
         var line = await _uow.Repository<BorrowItem>().Query()
                        .Include(i => i.Component)
@@ -767,7 +867,6 @@ public class BorrowRequestService : IBorrowRequestService
         }, ct);
 
         line.ReturnedAt = now;
-        line.ReturnPhotoId = returnPhotoId;
         if (issue.IssueType == IssueTypes.Lost)
         {
             line.Status = BorrowItemStatuses.Lost;
@@ -934,6 +1033,10 @@ public class BorrowRequestService : IBorrowRequestService
                 .SetProperty(r => r.Status, BorrowRequestStatuses.Ready)
                 .SetProperty(r => r.BorrowDate, pickupDate), ct);
 
+        await _auditLogger.AddAsync(AuditActions.LabAcceptBorrow, nameof(BorrowRequest), borrowRequestId.ToString(),
+            newValue: new { header.RequestCode, PickupDate = pickupDate }, ct: ct);
+        await _uow.SaveChangesAsync(ct);
+
         await tx.CommitAsync(ct);
 
         await _notifier.ReadyAsync(borrowRequestId, ct);
@@ -1002,13 +1105,19 @@ public class BorrowRequestService : IBorrowRequestService
 
         var info = await _uow.Repository<BorrowRequest>().QueryNoTracking()
                        .Where(r => r.BorrowRequestId == borrowRequestId)
-                       .Select(r => new { r.RequesterId, r.RoomId, r.ProjectId })
+                       .Select(r => new
+                       {
+                           r.RequesterId,
+                           r.RoomId,
+                           r.ProjectId,
+                           LeaderUserId = r.Project != null && r.Project.Team != null ? (Guid?)r.Project.Team.Leader.UserId : null,
+                       })
                        .FirstOrDefaultAsync(ct)
                    ?? throw new NotFoundException("Không tìm thấy đơn mượn");
 
-        var byBorrower = info.RequesterId == userId;
+        var byBorrower = info.RequesterId == userId || info.LeaderUserId == userId;
         if (!byBorrower && !await IsPickupStaffAsync(info.RoomId, ct))
-            throw new ForbiddenException("Chỉ người mượn hoặc nhân viên lab của đơn được hủy đơn này");
+            throw new ForbiddenException("Chỉ người mượn, trưởng nhóm hoặc nhân viên lab của đơn được hủy đơn này");
 
         var reason = CleanText(request.Reason);
         if (!byBorrower && reason == null)
@@ -1051,6 +1160,10 @@ public class BorrowRequestService : IBorrowRequestService
             }
         }
 
+        await _auditLogger.AddAsync(AuditActions.CancelBorrow, nameof(BorrowRequest), borrowRequestId.ToString(),
+            newValue: new { Reason = reason, ByBorrower = byBorrower }, ct: ct);
+        await _uow.SaveChangesAsync(ct);
+
         await tx.CommitAsync(ct);
 
         if (!byBorrower)
@@ -1062,6 +1175,23 @@ public class BorrowRequestService : IBorrowRequestService
     }
 
     private sealed record RequestHeader(Guid RoomId, string RequestCode, string Status);
+
+    /// <summary>
+    /// Goods are handed over on the pickup day or later, never before. A student who comes early waits, or staff move
+    /// the pickup day to today first.
+    /// </summary>
+    private async Task EnsurePickupDayReachedAsync(Guid borrowRequestId, DateTime now, CancellationToken ct)
+    {
+        var pickupDate = await _uow.Repository<BorrowRequest>().QueryNoTracking()
+            .Where(r => r.BorrowRequestId == borrowRequestId)
+            .Select(r => r.BorrowDate)
+            .FirstAsync(ct);
+        if (pickupDate == null || now >= pickupDate.Value)
+            return;
+
+        throw new ConflictException(
+            $"Chưa tới ngày hẹn nhận {VietnamDay.Text(pickupDate.Value)}");
+    }
 
     private Task<RequestHeader> GetHeaderAsync(Guid borrowRequestId, CancellationToken ct)
         => _uow.Repository<BorrowRequest>().QueryNoTracking()
@@ -1079,6 +1209,17 @@ public class BorrowRequestService : IBorrowRequestService
                      ?? throw new BadRequestException("Phiếu trả không thuộc đơn mượn này");
         if (status != ReturnSlipStatuses.Approved)
             throw new ConflictException("Chỉ nhận đồ theo phiếu trả đã duyệt");
+    }
+
+    /// <summary>Lab staff receive only the lines the student put on the slip.</summary>
+    private async Task EnsureLinesOnSlipAsync(Guid returnSlipId, List<Guid> borrowItemIds, CancellationToken ct)
+    {
+        var onSlip = await _uow.Repository<BorrowReturnSlipItem>().QueryNoTracking()
+            .Where(i => i.ReturnSlipId == returnSlipId)
+            .Select(i => i.BorrowItemId)
+            .ToListAsync(ct);
+        if (borrowItemIds.Any(id => !onSlip.Contains(id)))
+            throw new BadRequestException("Có món không nằm trong phiếu trả này");
     }
 
     /// <summary>
@@ -1120,8 +1261,8 @@ public class BorrowRequestService : IBorrowRequestService
     }
 
     /// <summary>
-    /// Once no line is Issued and no replacement is Pending, the request becomes Returned and its Pending extensions are
-    /// rejected. Return slips with nothing left out are closed first. Call inside the caller's transaction after saving the
+    /// Once no line is Issued and no replacement is Pending, the request becomes Returned.
+    /// Return slips with nothing left out are closed first. Call inside the caller's transaction after saving the
     /// line changes.
     /// </summary>
     private async Task CloseWhenAllBackAsync(Guid borrowRequestId, DateTime now, CancellationToken ct)
@@ -1139,13 +1280,6 @@ public class BorrowRequestService : IBorrowRequestService
             .ExecuteUpdateAsync(s => s
                 .SetProperty(r => r.Status, BorrowRequestStatuses.Returned)
                 .SetProperty(r => r.ReturnedAt, now), ct);
-
-        await _uow.Repository<BorrowExtension>().Query()
-            .Where(e => e.BorrowRequestId == borrowRequestId && e.Status == BorrowExtensionStatuses.Pending)
-            .ExecuteUpdateAsync(s => s
-                .SetProperty(e => e.Status, BorrowExtensionStatuses.Rejected)
-                .SetProperty(e => e.ReviewComment, "Đã trả hết đồ, không cần gia hạn")
-                .SetProperty(e => e.ReviewedAt, now), ct);
     }
 
     /// <summary>
@@ -1241,7 +1375,7 @@ public class BorrowRequestService : IBorrowRequestService
                     || r.Project.Team.TeamMembers.Any(tm => tm.Student.UserId == userId
                                                             && tm.Status == TeamMemberStatuses.Accepted)))
             || (r.Class != null && r.Class.Instructor != null && r.Class.Instructor.UserId == userId)
-            || r.BorrowApprovals.Any(a => a.ApproverId == userId)
+            || r.ReviewedBy == userId
             || (isStaff && myRooms.Contains(r.RoomId)));
     }
 
@@ -1272,6 +1406,9 @@ public class BorrowRequestService : IBorrowRequestService
             requests = requests.Where(r => BorrowedStatuses.Contains(r.Status) && r.DueDate < overdueBefore);
         }
 
+        if (query.SemesterId.HasValue)
+            requests = requests.Where(r => r.Class != null && r.Class.SemesterId == query.SemesterId.Value);
+
         return requests;
     }
 
@@ -1299,6 +1436,8 @@ public class BorrowRequestService : IBorrowRequestService
                 ClassCode = r.Class != null ? r.Class.ClassCode : null,
                 ProjectId = r.ProjectId,
                 ProjectTitle = r.Project != null ? r.Project.Title : null,
+                TeamName = r.Project != null && r.Project.Team != null ? r.Project.Team.TeamName : null,
+                IsSupplementary = r.Purpose != null && r.Purpose.StartsWith(BorrowPurposes.SupplementaryPrefix),
                 RoomId = r.RoomId,
                 RoomCode = r.Room.RoomCode,
                 RoomName = r.Room.RoomName,
@@ -1308,6 +1447,8 @@ public class BorrowRequestService : IBorrowRequestService
                 DueDate = r.DueDate,
                 ReturnedAt = r.ReturnedAt,
                 ItemCount = r.BorrowItems.Select(i => i.ComponentId).Distinct().Count(),
+                HasLostItems = r.BorrowItems.Any(i => i.Status == BorrowItemStatuses.Lost),
+                AllItemsLost = r.BorrowItems.Any() && r.BorrowItems.All(i => i.Status == BorrowItemStatuses.Lost),
             });
 
         return PagedResult<BorrowRequestResponse>.CreateAsync(result, paging, ct);
@@ -1424,30 +1565,63 @@ public class BorrowRequestService : IBorrowRequestService
         CreatedAt = now,
     };
 
-    /// <summary>Student code on the card vs the borrower's (spaces and case ignored).</summary>
-    /// <summary>Components still to hand over (the whole Ready request, or the replacements), one line per component.</summary>
-    private async Task<List<HandoverPhotoCheck.Line>> LoadPhotoLinesAsync(Guid borrowRequestId, CancellationToken ct)
+    /// <summary>Components to check in handover photo (Pending for Issue, Issued for Return), one line per component.</summary>
+    private async Task<List<HandoverPhotoCheck.Line>> LoadPhotoLinesAsync(Guid borrowRequestId, string itemStatus, CancellationToken ct)
     {
         var items = await _uow.Repository<BorrowItem>().QueryNoTracking()
-            .Where(i => i.BorrowRequestId == borrowRequestId && i.Status == BorrowItemStatuses.Pending)
-            .Select(i => new
-            {
+            .Where(i => i.BorrowRequestId == borrowRequestId && i.Status == itemStatus)
+            .Select(i => new PhotoItem(
                 i.Component.ComponentCode,
                 i.Component.ComponentName,
                 i.Component.Unit,
                 i.Component.TrackingType,
-                i.Quantity,
-            })
+                i.Quantity))
             .ToListAsync(ct);
 
-        return items
+        return GroupPhotoLines(items);
+    }
+
+    /// <summary>
+    /// Components to check in a return photo: the still-issued lines on the given approved return slip
+    /// (or on every approved slip of the request when none is given), with the quantity on the slip;
+    /// every issued line when no such slip line is found.
+    /// </summary>
+    private async Task<List<HandoverPhotoCheck.Line>> LoadReturnPhotoLinesAsync(
+        Guid borrowRequestId, Guid? returnSlipId, CancellationToken ct)
+    {
+        var query = _uow.Repository<BorrowReturnSlipItem>().QueryNoTracking()
+            .Where(s => s.ReturnSlip.BorrowRequestId == borrowRequestId
+                        && s.ReturnSlip.Status == ReturnSlipStatuses.Approved
+                        && s.BorrowItem.Status == BorrowItemStatuses.Issued);
+        if (returnSlipId != null)
+            query = query.Where(s => s.ReturnSlipId == returnSlipId);
+
+        var items = await query
+            .Select(s => new PhotoItem(
+                s.BorrowItem.Component.ComponentCode,
+                s.BorrowItem.Component.ComponentName,
+                s.BorrowItem.Component.Unit,
+                s.BorrowItem.Component.TrackingType,
+                s.Quantity))
+            .ToListAsync(ct);
+
+        if (items.Count == 0)
+            return await LoadPhotoLinesAsync(borrowRequestId, BorrowItemStatuses.Issued, ct);
+
+        return GroupPhotoLines(items);
+    }
+
+    private sealed record PhotoItem(string ComponentCode, string ComponentName, string Unit, string TrackingType, int Quantity);
+
+    private static List<HandoverPhotoCheck.Line> GroupPhotoLines(List<PhotoItem> items)
+        => items
             .GroupBy(i => new { i.ComponentCode, i.ComponentName, i.Unit, i.TrackingType })
             .Select(g => new HandoverPhotoCheck.Line(
                 g.Key.ComponentCode, g.Key.ComponentName, g.Key.Unit, g.Key.TrackingType, g.Sum(i => i.Quantity)))
             .OrderBy(l => l.ComponentName)
             .ToList();
-    }
 
+    /// <summary>Student code on the card vs the borrower's (spaces and case ignored).</summary>
     private static string CompareStudentCard(StudentCardReading? reading, string? expectedStudentCode)
     {
         if (reading == null || !reading.IsStudentCard

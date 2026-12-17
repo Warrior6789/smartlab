@@ -2,6 +2,7 @@ using System.Net;
 using CloudinaryDotNet;
 using CloudinaryDotNet.Actions;
 using Microsoft.Extensions.Options;
+using SmartLab.BLL.Common;
 using SmartLab.BLL.Common.Exceptions;
 
 namespace SmartLab.BLL.External.Storage;
@@ -9,6 +10,7 @@ namespace SmartLab.BLL.External.Storage;
 /// <summary>
 /// Cloudinary-backed <see cref="IFileStorage"/>. The app starts without Cloudinary settings;
 /// only an actual upload/delete fails, so teammates not working on images need no extra secrets.
+/// A HEIC photo is stored as JPG, since most browsers cannot show HEIC.
 /// </summary>
 public class CloudinaryFileStorage : IFileStorage
 {
@@ -40,6 +42,8 @@ public class CloudinaryFileStorage : IFileStorage
             UniqueFilename = true,
             Overwrite = false,
         };
+        if (ImageFiles.IsHeic(fileName))
+            uploadParams.Format = "jpg";
 
         return await SendImageUploadAsync(uploadParams, ct);
     }
@@ -55,6 +59,8 @@ public class CloudinaryFileStorage : IFileStorage
             Overwrite = true,
             Invalidate = true,
         };
+        if (ImageFiles.IsHeic(fileName))
+            uploadParams.Format = "jpg";
 
         return SendImageUploadAsync(uploadParams, ct);
     }

@@ -4,10 +4,13 @@ using Npgsql;
 using SmartLab.BLL.Common;
 using SmartLab.BLL.Common.Exceptions;
 using SmartLab.BLL.Constants;
+using SmartLab.BLL.DTOs.Common;
 using SmartLab.BLL.DTOs.Inventory;
 using SmartLab.BLL.External.CurrentUser;
 using SmartLab.BLL.External.Storage;
+using SmartLab.BLL.Interfaces.AuditLogs;
 using SmartLab.BLL.Interfaces.Inventory;
+using SmartLab.BLL.Services.Reports;
 using SmartLab.DAL.Entities;
 using SmartLab.DAL.UnitOfWork;
 
@@ -32,14 +35,17 @@ public class StockReceiptService : IStockReceiptService
     private readonly IUnitOfWork _uow;
     private readonly ICurrentUserService _currentUser;
     private readonly IFileStorage _fileStorage;
+    private readonly IAuditLogger _auditLogger;
     private readonly ILogger<StockReceiptService> _logger;
 
     public StockReceiptService(
-        IUnitOfWork uow, ICurrentUserService currentUser, IFileStorage fileStorage, ILogger<StockReceiptService> logger)
+        IUnitOfWork uow, ICurrentUserService currentUser, IFileStorage fileStorage,
+        IAuditLogger auditLogger, ILogger<StockReceiptService> logger)
     {
         _uow = uow;
         _currentUser = currentUser;
         _fileStorage = fileStorage;
+        _auditLogger = auditLogger;
         _logger = logger;
     }
 
@@ -138,8 +144,7 @@ public class StockReceiptService : IStockReceiptService
                                UnitPrice = i.UnitPrice,
                                SubTotal = i.SubTotal,
                                Units = i.ComponentItems
-                                   .Where(u => u.SerialNumber != null)
-                                   .OrderBy(u => u.SerialNumber)
+                                   .OrderBy(u => u.ItemCode)
                                    .Select(u => new StockReceiptUnitResponse
                                    {
                                        ItemId = u.ItemId,
@@ -170,6 +175,27 @@ public class StockReceiptService : IStockReceiptService
         CreateStockReceiptRequest request, CancellationToken ct = default)
     {
         var userId = _currentUser.UserId ?? throw new UnauthorizedException();
+
+        InventoryAuditExtra? auditExtra = null;
+        if (request.AuditExtraId.HasValue)
+        {
+            auditExtra = await _uow.Repository<InventoryAuditExtra>().Query()
+                .Include(e => e.Audit)
+                .FirstOrDefaultAsync(e => e.ExtraId == request.AuditExtraId.Value, ct)
+                ?? throw new NotFoundException("Không tìm thấy linh kiện thừa trong phiên kiểm kê");
+
+            if (auditExtra.Audit.Status != InventoryAuditStatuses.Completed)
+                throw new BadRequestException("Chỉ được lập phiếu nhập kho sau khi đã duyệt kết quả kiểm kê");
+
+            if (auditExtra.ReceiptId.HasValue)
+                throw new ConflictException("Linh kiện thừa này đã được lập phiếu nhập kho trước đó");
+
+            if (request.Items.Count != 1 || request.Items[0].Quantity != 1)
+                throw new BadRequestException("Phiếu nhập cho linh kiện thừa chỉ nhập đúng 1 dòng với số lượng 1");
+
+            if (auditExtra.ComponentId.HasValue && request.Items[0].ComponentId != auditExtra.ComponentId.Value)
+                throw new BadRequestException("Linh kiện trên phiếu nhập không khớp với linh kiện thừa của phiên kiểm kê");
+        }
 
         var components = await LoadComponentsAsync(request, ct);
         await EnsureCabinetsUsableAsync(request, components, ct);
@@ -205,6 +231,10 @@ public class StockReceiptService : IStockReceiptService
             receipt.InventoryTransactions.Add(ReceiptTransaction(line.ComponentId, line.CabinetId, line.Quantity, null, userId, now));
 
         await _uow.Repository<StockReceipt>().AddAsync(receipt, ct);
+        if (auditExtra != null)
+            auditExtra.Receipt = receipt;
+        await _auditLogger.AddAsync(AuditActions.CreateStockReceipt, nameof(StockReceipt), receipt.ReceiptId.ToString(),
+            newValue: new { receipt.ReceiptCode, receipt.SupplierName, receipt.TotalAmount, LineCount = request.Items.Count }, ct: ct);
         var consumableLines = ConsumableRequestLines(request, components);
 
         var attempt = 1;
@@ -547,6 +577,8 @@ public class StockReceiptService : IStockReceiptService
             transaction.ReceiptId = receiptId;
             await _uow.Repository<InventoryTransaction>().AddAsync(transaction, ct);
         }
+        await _auditLogger.AddAsync(AuditActions.CancelStockReceipt, nameof(StockReceipt), receiptId.ToString(),
+            newValue: new { Reason = reason }, ct: ct);
         await _uow.SaveChangesAsync(ct);
 
         await tx.CommitAsync(ct);
@@ -599,6 +631,8 @@ public class StockReceiptService : IStockReceiptService
 
         if (cabinets.Values.Select(c => c.RoomId).Distinct().Count() > 1)
             throw new BadRequestException("Mỗi phiếu nhập chỉ nhập cho một lab, hàng của lab khác hãy lập phiếu khác");
+
+        await LabComponents.EnsureReceivableAsync(_uow, cabinets.Values.First().RoomId, components.Keys.ToList(), ct);
 
         foreach (var line in request.Items)
         {
@@ -754,7 +788,7 @@ public class StockReceiptService : IStockReceiptService
             if (group.Count() == 1)
                 problems.Add(group.Key);
             else
-                problems.Add($"{group.Key} ({group.Count()} con)");
+                problems.Add($"{group.Key} ({group.Count()} thiết bị)");
         }
 
         if (problems.Count > 0)
@@ -782,14 +816,25 @@ public class StockReceiptService : IStockReceiptService
     {
         var label = componentCode;
         if (serialNumber != null)
-            label = $"{componentCode} serial {serialNumber}";
+            label = $"{componentCode} số sê-ri {serialNumber}";
 
         if (status != ComponentItemStatuses.Available)
-            return $"{label}: đang ở trạng thái {status}";
+            return $"{label}: đang ở trạng thái {UnitStatusLabel(status)}";
         if (wasUsed)
             return $"{label}: đã từng được mượn hoặc báo lỗi";
         return null;
     }
+
+    private static string UnitStatusLabel(string status) => status switch
+    {
+        "Available" => "đang trong kho",
+        "Borrowed" => "đang được mượn",
+        "Damaged" or "Broken" => "đang hư hỏng",
+        "Lost" => "đã báo mất",
+        "Retired" => "đã thanh lý",
+        "Maintenance" => "đang bảo trì",
+        _ => status,
+    };
 
     /// <summary>
     /// Subtracts the CONSUMABLE quantities. The SQL re-checks the stock, so a change made after <see cref="EnsureCanTakeOutAsync"/> gives 409.
@@ -1032,5 +1077,11 @@ public class StockReceiptService : IStockReceiptService
         }
 
         return $"{prefix}{maxNumber + 1:D3}";
+    }
+
+    public async Task<ExportFileResponse> ExportReceiptAsync(Guid receiptId, CancellationToken ct = default)
+    {
+        var receipt = await GetReceiptByIdAsync(receiptId, ct);
+        return ExcelExport.BuildStockReceipt(receipt);
     }
 }

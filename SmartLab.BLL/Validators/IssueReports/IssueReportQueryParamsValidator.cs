@@ -35,7 +35,7 @@ public class IssueReportQueryParamsValidator : AbstractValidator<IssueReportQuer
 
         RuleFor(x => x.ItemCode)
             .Must(itemCode => string.IsNullOrWhiteSpace(itemCode) || itemCode.Trim().Length <= 60)
-            .WithMessage("ItemCode không được vượt quá 60 ký tự");
+            .WithMessage("Mã thiết bị không được vượt quá 60 ký tự");
 
         RuleFor(x => x.ToDate)
             .GreaterThanOrEqualTo(x => x.FromDate!.Value)

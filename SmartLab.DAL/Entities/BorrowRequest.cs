@@ -33,9 +33,11 @@ public partial class BorrowRequest
 
     public Guid RoomId { get; set; }
 
-    public virtual ICollection<BorrowApproval> BorrowApprovals { get; set; } = new List<BorrowApproval>();
+    public Guid? ReviewedBy { get; set; }
 
-    public virtual ICollection<BorrowExtension> BorrowExtensions { get; set; } = new List<BorrowExtension>();
+    public DateTime? ReviewedAt { get; set; }
+
+    public string? ReviewComment { get; set; }
 
     public virtual ICollection<BorrowHandoverPhoto> BorrowHandoverPhotos { get; set; } = new List<BorrowHandoverPhoto>();
 
@@ -50,6 +52,8 @@ public partial class BorrowRequest
     public virtual Project? Project { get; set; }
 
     public virtual User Requester { get; set; } = null!;
+
+    public virtual User? ReviewedByNavigation { get; set; }
 
     public virtual LabRoom Room { get; set; } = null!;
 }

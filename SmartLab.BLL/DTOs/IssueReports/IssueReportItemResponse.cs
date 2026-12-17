@@ -17,4 +17,5 @@ public class IssueReportItemResponse
     public Guid? RoomId { get; set; }
     public string? RoomCode { get; set; }
     public string? RoomName { get; set; }
+    public decimal? EstimatedValue { get; set; }
 }

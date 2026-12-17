@@ -29,23 +29,21 @@ public partial class User
 
     public int TokenVersion { get; set; }
 
+    public bool MustChangePassword { get; set; }
+
     public virtual ICollection<AuditLog> AuditLogs { get; set; } = new List<AuditLog>();
-
-    public virtual ICollection<BorrowApproval> BorrowApprovals { get; set; } = new List<BorrowApproval>();
-
-    public virtual ICollection<BorrowExtension> BorrowExtensions { get; set; } = new List<BorrowExtension>();
 
     public virtual ICollection<BorrowHandoverPhoto> BorrowHandoverPhotos { get; set; } = new List<BorrowHandoverPhoto>();
 
-    public virtual ICollection<BorrowRequest> BorrowRequests { get; set; } = new List<BorrowRequest>();
+    public virtual ICollection<BorrowRequest> BorrowRequestRequesters { get; set; } = new List<BorrowRequest>();
+
+    public virtual ICollection<BorrowRequest> BorrowRequestReviewedByNavigations { get; set; } = new List<BorrowRequest>();
 
     public virtual ICollection<BorrowReturnSlip> BorrowReturnSlipCreatedByNavigations { get; set; } = new List<BorrowReturnSlip>();
 
     public virtual ICollection<BorrowReturnSlip> BorrowReturnSlipReceivedByNavigations { get; set; } = new List<BorrowReturnSlip>();
 
     public virtual ICollection<BorrowReturnSlip> BorrowReturnSlipReviewedByNavigations { get; set; } = new List<BorrowReturnSlip>();
-
-    public virtual ICollection<ComponentImage> ComponentImages { get; set; } = new List<ComponentImage>();
 
     public virtual ICollection<ComponentTutorial> ComponentTutorials { get; set; } = new List<ComponentTutorial>();
 
@@ -70,6 +68,10 @@ public partial class User
     public virtual ICollection<Project> ProjectOwners { get; set; } = new List<Project>();
 
     public virtual ICollection<Project> ProjectReviewedByNavigations { get; set; } = new List<Project>();
+
+    public virtual ICollection<StockDisposal> StockDisposalCreatedByNavigations { get; set; } = new List<StockDisposal>();
+
+    public virtual ICollection<StockDisposal> StockDisposalReviewedByNavigations { get; set; } = new List<StockDisposal>();
 
     public virtual ICollection<StockReceipt> StockReceiptCancelledByNavigations { get; set; } = new List<StockReceipt>();
 
