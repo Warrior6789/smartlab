@@ -68,25 +68,7 @@ internal static class IssueReportConfirmationHandler
                 throw new ConflictException("Dòng mượn đã thay đổi, không thể xác nhận sự cố");
         }
 
-        // Hư hỏng/cháy giữ ở trạng thái Damaged (chờ lập Phiếu xuất hủy); chỉ ghi giao dịch Retire ngay với Lost.
-        if (report.IssueType == IssueTypes.Lost)
-        {
-            var reason = AppendNote($"Thất lạc: sự cố {report.IssueReportId}", note);
-            await uow.Repository<InventoryTransaction>().AddAsync(new InventoryTransaction
-            {
-                TransactionId = Guid.NewGuid(),
-                Type = InventoryRetire,
-                ComponentId = report.ComponentItem.ComponentId,
-                CabinetId = report.ComponentItem.CabinetId,
-                ItemId = report.ComponentItem.ItemId,
-                // Borrowing already deducted an issued item through its Borrow transaction.
-                QuantityChange = report.BorrowItemId.HasValue ? 0 : -1,
-                Reason = reason,
-                CreatedBy = actorId,
-                CreatedAt = now,
-                BorrowRequestId = report.BorrowItem?.BorrowRequestId,
-            }, ct);
-        }
+        // Cả Hư hỏng (Damaged) và Mất (Lost) đều chờ Thủ kho lập Phiếu xuất kho mới chuyển Retired và ghi giảm sổ kho (-1).
     }
 
     private static string AppendNote(string prefix, string? note)

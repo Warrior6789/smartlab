@@ -215,14 +215,12 @@ public class StockDisposalService : IStockDisposalService
                     throw new BadRequestException("Mã thiết bị không khớp linh kiện hoặc tủ lưu trữ");
                 if (item.Status == ComponentItemStatuses.Borrowed)
                     throw new ConflictException($"Thiết bị {item.ItemCode} đang được mượn");
-                if (item.Status == ComponentItemStatuses.Lost)
-                    throw new ConflictException($"Thiết bị {item.ItemCode} đang ở trạng thái Thất lạc, không thể xuất hủy");
-                if (item.Status == ComponentItemStatuses.Retired)
+                if (item.Status == ComponentItemStatuses.Lost || item.Status == ComponentItemStatuses.Retired)
                 {
                     var alreadyDisposed = await _uow.Repository<StockDisposalItem>().QueryNoTracking()
                         .AnyAsync(sdi => sdi.ItemId == item.ItemId && sdi.Disposal.Status != StockDisposalStatuses.Cancelled, ct);
                     if (alreadyDisposed)
-                        throw new ConflictException($"Thiết bị {item.ItemCode} đã được lập phiếu xuất hủy");
+                        throw new ConflictException($"Thiết bị {item.ItemCode} đã được lập phiếu xuất hủy / xuất giảm kho");
                 }
             }
 
@@ -288,7 +286,7 @@ public class StockDisposalService : IStockDisposalService
 
                 if (unit == null)
                     throw new NotFoundException("Không tìm thấy mã thiết bị trong phiếu");
-                if (unit.Status == ComponentItemStatuses.Borrowed || unit.Status == ComponentItemStatuses.Lost || unit.Status == ComponentItemStatuses.Retired)
+                if (unit.Status == ComponentItemStatuses.Borrowed || unit.Status == ComponentItemStatuses.Retired)
                     throw new ConflictException($"Thiết bị đang ở trạng thái {unit.Status}, không thể xuất hủy");
                 if (unit.Status == ComponentItemStatuses.Available)
                     removals.Add(new StockRemoval(line.ComponentId, line.CabinetId, 1));
@@ -360,18 +358,16 @@ public class StockDisposalService : IStockDisposalService
                     .Where(i => i.ItemId == line.ItemId.Value
                                 && i.CabinetId == line.CabinetId
                                 && i.Status != ComponentItemStatuses.Borrowed
-                                && i.Status != ComponentItemStatuses.Lost
                                 && i.Status != ComponentItemStatuses.Retired)
                     .ExecuteUpdateAsync(s => s
                         .SetProperty(x => x.Status, ComponentItemStatuses.Retired)
                         .SetProperty(x => x.UpdatedAt, now), ct);
                 if (updated > 0)
                 {
-                    var fromBorrowIssue = await _uow.Repository<IssueReport>().QueryNoTracking()
-                        .AnyAsync(r => r.ComponentItemId == line.ItemId.Value
-                                       && r.Status == IssueReportStatuses.Confirmed
-                                       && r.BorrowItemId != null
-                                       && (r.IssueType == IssueTypes.Damaged || r.IssueType == IssueTypes.Burnt), ct);
+                    var fromAuditRetire = await transactions.QueryNoTracking()
+                        .AnyAsync(t => t.ItemId == line.ItemId.Value
+                                       && t.Type == InventoryTransactionTypes.Retire
+                                       && t.AuditId != null, ct);
 
                     await transactions.AddAsync(new InventoryTransaction
                     {
@@ -379,7 +375,7 @@ public class StockDisposalService : IStockDisposalService
                         ComponentId = line.ComponentId,
                         CabinetId = line.CabinetId,
                         ItemId = line.ItemId.Value,
-                        QuantityChange = fromBorrowIssue ? 0 : -1,
+                        QuantityChange = fromAuditRetire ? 0 : -1,
                         Reason = reasonText,
                         CreatedBy = userId,
                         CreatedAt = now,
@@ -488,13 +484,23 @@ public class StockDisposalService : IStockDisposalService
                 }
                 else if (line.ItemId.HasValue)
                 {
+                    var hasLostIssue = await _uow.Repository<IssueReport>().QueryNoTracking()
+                        .AnyAsync(r => r.ComponentItemId == line.ItemId.Value
+                                       && r.Status == IssueReportStatuses.Confirmed
+                                       && r.IssueType == IssueTypes.Lost, ct);
+                    var hasLostAudit = await transactions.QueryNoTracking()
+                        .AnyAsync(t => t.ItemId == line.ItemId.Value
+                                       && t.Type == InventoryTransactionTypes.Retire
+                                       && t.AuditId != null, ct);
                     var hasDamageIssue = await _uow.Repository<IssueReport>().QueryNoTracking()
                         .AnyAsync(r => r.ComponentItemId == line.ItemId.Value
                                        && r.Status == IssueReportStatuses.Confirmed
                                        && (r.IssueType == IssueTypes.Damaged || r.IssueType == IssueTypes.Burnt), ct);
-                    var restoredStatus = hasDamageIssue
-                        ? ComponentItemStatuses.Damaged
-                        : ComponentItemStatuses.Available;
+                    var restoredStatus = (hasLostIssue || hasLostAudit)
+                        ? ComponentItemStatuses.Lost
+                        : hasDamageIssue
+                            ? ComponentItemStatuses.Damaged
+                            : ComponentItemStatuses.Available;
 
                     var updated = await _uow.Repository<ComponentItem>().Query()
                         .Where(i => i.ItemId == line.ItemId.Value
@@ -512,7 +518,7 @@ public class StockDisposalService : IStockDisposalService
                         ComponentId = line.ComponentId,
                         CabinetId = line.CabinetId,
                         ItemId = line.ItemId.Value,
-                        QuantityChange = 1,
+                        QuantityChange = hasLostAudit ? 0 : 1,
                         Reason = reasonText,
                         CreatedBy = userId,
                         CreatedAt = now,

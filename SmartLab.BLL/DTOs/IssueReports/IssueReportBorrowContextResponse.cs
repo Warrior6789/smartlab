@@ -13,6 +13,7 @@ public class IssueReportBorrowContextResponse
     public string? RequesterStudentCode { get; set; }
     public Guid? ClassId { get; set; }
     public string? ClassCode { get; set; }
+    public string? InstructorName { get; set; }
     public Guid? RoomId { get; set; }
     public string? RoomCode { get; set; }
 }

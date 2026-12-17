@@ -85,7 +85,7 @@ public class ComponentService : IComponentService
             components = components.Where(c => c.MinStock != null
                                             && (c.TrackingType == ComponentTrackingTypes.Consumable
                                                 ? c.ConsumableStocks.Sum(st => st.Quantity)
-                                                : c.ComponentItems.Count(i => i.Status != ComponentItemStatuses.Lost && i.Status != ComponentItemStatuses.Retired))
+                                                : c.ComponentItems.Count(i => i.Status != ComponentItemStatuses.Retired))
                                             < c.MinStock);
         }
 
@@ -106,7 +106,7 @@ public class ComponentService : IComponentService
                 Unit = c.Unit,
                 TotalQuantity = c.TrackingType == ComponentTrackingTypes.Consumable
                     ? c.ConsumableStocks.Sum(st => st.Quantity)
-                    : c.ComponentItems.Count(i => i.Status != ComponentItemStatuses.Lost && i.Status != ComponentItemStatuses.Retired),
+                    : c.ComponentItems.Count(i => i.Status != ComponentItemStatuses.Retired),
                 AvailableQuantity = c.TrackingType == ComponentTrackingTypes.Consumable
                     ? c.ConsumableStocks.Sum(st => st.Quantity)
                     : c.ComponentItems.Count(i => i.Status == ComponentItemStatuses.Available),
@@ -162,7 +162,7 @@ public class ComponentService : IComponentService
                                 Unit = c.Unit,
                                 TotalQuantity = c.TrackingType == ComponentTrackingTypes.Consumable
                                     ? c.ConsumableStocks.Sum(st => st.Quantity)
-                                    : c.ComponentItems.Count(i => i.Status != ComponentItemStatuses.Lost && i.Status != ComponentItemStatuses.Retired),
+                                    : c.ComponentItems.Count(i => i.Status != ComponentItemStatuses.Retired),
                                 AvailableQuantity = c.TrackingType == ComponentTrackingTypes.Consumable
                                     ? c.ConsumableStocks.Sum(st => st.Quantity)
                                     : c.ComponentItems.Count(i => i.Status == ComponentItemStatuses.Available),
@@ -233,7 +233,6 @@ public class ComponentService : IComponentService
         {
             component.Stocks = await _uow.Repository<ComponentItem>().QueryNoTracking()
                 .Where(i => i.ComponentId == componentId
-                            && i.Status != ComponentItemStatuses.Lost
                             && i.Status != ComponentItemStatuses.Retired)
                 .GroupBy(i => new { i.CabinetId, i.Cabinet.CabinetCode, i.Cabinet.CabinetName, i.Cabinet.RoomId, i.Cabinet.Room.RoomCode, i.Cabinet.Room.RoomName })
                 .Select(g => new CabinetStockResponse

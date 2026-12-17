@@ -392,7 +392,19 @@ public class IssueReportService : IIssueReportService
         if (report is null)
             throw new ForbiddenException("Bạn không được xem báo cáo sự cố ngoài phạm vi của mình");
 
-        return IssueReportMappings.ToDetailResponse(report);
+        var response = IssueReportMappings.ToDetailResponse(report);
+        if (response.Item is not null && !(response.Item.EstimatedValue > 0))
+        {
+            response.Item.EstimatedValue = await _uow.Repository<StockReceiptItem>().QueryNoTracking()
+                .Where(i => i.ComponentId == response.Item.ComponentId
+                            && i.Receipt.Status == StockReceiptStatuses.Completed
+                            && i.UnitPrice > 0)
+                .OrderByDescending(i => i.Receipt.ReceivedAt)
+                .Select(i => (decimal?)i.UnitPrice)
+                .FirstOrDefaultAsync(ct);
+        }
+
+        return response;
     }
 
     private Guid GetCurrentUserId()
@@ -601,7 +613,19 @@ public class IssueReportService : IIssueReportService
             .FirstOrDefaultAsync(candidate => candidate.IssueReportId == issueReportId, ct)
             ?? throw new NotFoundException("Không tìm thấy báo cáo sự cố");
 
-        return IssueReportMappings.ToDetailResponse(report);
+        var response = IssueReportMappings.ToDetailResponse(report);
+        if (response.Item is not null && !(response.Item.EstimatedValue > 0))
+        {
+            response.Item.EstimatedValue = await _uow.Repository<StockReceiptItem>().QueryNoTracking()
+                .Where(i => i.ComponentId == response.Item.ComponentId
+                            && i.Receipt.Status == StockReceiptStatuses.Completed
+                            && i.UnitPrice > 0)
+                .OrderByDescending(i => i.Receipt.ReceivedAt)
+                .Select(i => (decimal?)i.UnitPrice)
+                .FirstOrDefaultAsync(ct);
+        }
+
+        return response;
     }
 
     private IQueryable<IssueReport> DetailQuery()
@@ -610,6 +634,8 @@ public class IssueReportService : IIssueReportService
             .Include(report => report.ResolvedByNavigation)
             .Include(report => report.ComponentItem)
                 .ThenInclude(item => item.Component)
+            .Include(report => report.ComponentItem)
+                .ThenInclude(item => item.ReceiptItem)
             .Include(report => report.ComponentItem)
                 .ThenInclude(item => item.Cabinet)
                     .ThenInclude(cabinet => cabinet.Room)
@@ -620,6 +646,8 @@ public class IssueReportService : IIssueReportService
             .Include(report => report.BorrowItem)
                 .ThenInclude(borrowItem => borrowItem!.BorrowRequest)
                     .ThenInclude(request => request.Class)
+                        .ThenInclude(@class => @class!.Instructor)
+                            .ThenInclude(instructor => instructor!.User)
             .Include(report => report.BorrowItem)
                 .ThenInclude(borrowItem => borrowItem!.BorrowRequest)
                     .ThenInclude(request => request.Room)
@@ -630,6 +658,8 @@ public class IssueReportService : IIssueReportService
             .Include(report => report.ReportedByNavigation)
             .Include(report => report.ComponentItem)
                 .ThenInclude(item => item.Component)
+            .Include(report => report.ComponentItem)
+                .ThenInclude(item => item.ReceiptItem)
             .Include(report => report.ComponentItem)
                 .ThenInclude(item => item.Cabinet)
                     .ThenInclude(cabinet => cabinet.Room)

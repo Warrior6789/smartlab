@@ -109,6 +109,9 @@ public static class IssueReportMappings
             RoomId = room?.RoomId,
             RoomCode = room?.RoomCode,
             RoomName = room?.RoomName,
+            EstimatedValue = item.PurchasePrice is > 0
+                ? item.PurchasePrice
+                : (item.ReceiptItem?.UnitPrice is > 0 ? item.ReceiptItem.UnitPrice : null),
         };
     }
 
@@ -134,6 +137,7 @@ public static class IssueReportMappings
             RequesterStudentCode = requester?.StudentProfile?.StudentCode,
             ClassId = request?.ClassId,
             ClassCode = @class?.ClassCode,
+            InstructorName = @class?.Instructor?.User?.FullName,
             RoomId = request?.RoomId,
             RoomCode = request?.Room?.RoomCode,
         };
