@@ -6,6 +6,7 @@ public class AuditSubmittedCountResponse
     public Guid ComponentId { get; set; }
     public string ComponentCode { get; set; } = string.Empty;
     public string ComponentName { get; set; } = string.Empty;
+    public string Unit { get; set; } = string.Empty;
 
     /// <summary>Stock the system held when the count was submitted.</summary>
     public int SystemQuantity { get; set; }

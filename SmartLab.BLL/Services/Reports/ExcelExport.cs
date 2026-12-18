@@ -204,7 +204,7 @@ internal static class ExcelExport
             }
             foreach (var m in audit.MissingItems)
             {
-                sheet.Cell(row, 1).Value = "Thiếu thiết bị";
+                sheet.Cell(row, 1).Value = "Thiếu linh kiện";
                 sheet.Cell(row, 2).Value = m.ComponentCode;
                 sheet.Cell(row, 3).Value = m.ComponentName;
                 sheet.Cell(row, 4).Value = m.ItemCode;
@@ -235,7 +235,7 @@ internal static class ExcelExport
             }
             foreach (var item in audit.Items)
             {
-                sheet.Cell(row, 1).Value = "Thiết bị";
+                sheet.Cell(row, 1).Value = "Linh kiện";
                 sheet.Cell(row, 2).Value = item.ComponentCode;
                 sheet.Cell(row, 3).Value = item.ComponentName;
                 sheet.Cell(row, 4).Value = item.CabinetCode ?? "";
