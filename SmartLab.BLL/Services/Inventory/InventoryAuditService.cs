@@ -214,6 +214,7 @@ public class InventoryAuditService : IInventoryAuditService
                     ComponentId = c.ComponentId,
                     ComponentCode = c.Component.ShortCode ?? c.Component.ComponentCode,
                     ComponentName = c.Component.ComponentName,
+                    Unit = c.Component.Unit,
                     SystemQuantity = c.SystemQuantity,
                     CountedQuantity = c.CountedQuantity,
                     Difference = c.CountedQuantity - c.SystemQuantity,
@@ -232,6 +233,7 @@ public class InventoryAuditService : IInventoryAuditService
                     ComponentId = i.ComponentId,
                     ComponentCode = i.Component.ShortCode ?? i.Component.ComponentCode,
                     ComponentName = i.Component.ComponentName,
+                    Unit = i.Component.Unit,
                     Status = i.Status,
                 })
                 .ToListAsync(ct);
@@ -252,6 +254,7 @@ public class InventoryAuditService : IInventoryAuditService
                         i.ComponentId,
                         Code = i.Component.ShortCode ?? i.Component.ComponentCode,
                         i.Component.ComponentName,
+                        i.Component.Unit,
                     })
                     .OrderBy(g => g.Key.Code)
                     .Select(g => new
@@ -259,6 +262,7 @@ public class InventoryAuditService : IInventoryAuditService
                         g.Key.ComponentId,
                         g.Key.Code,
                         g.Key.ComponentName,
+                        g.Key.Unit,
                         SystemQuantity = g.Count(),
                     })
                     .ToListAsync(ct);
@@ -276,6 +280,7 @@ public class InventoryAuditService : IInventoryAuditService
                         ComponentId = group.ComponentId,
                         ComponentCode = group.Code,
                         ComponentName = group.ComponentName,
+                        Unit = group.Unit,
                         SystemQuantity = group.SystemQuantity,
                         CountedQuantity = counted,
                         Difference = counted - group.SystemQuantity,
