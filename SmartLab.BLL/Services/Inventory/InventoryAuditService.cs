@@ -234,6 +234,7 @@ public class InventoryAuditService : IInventoryAuditService
                     ComponentCode = i.Component.ShortCode ?? i.Component.ComponentCode,
                     ComponentName = i.Component.ComponentName,
                     Unit = i.Component.Unit,
+                    UnitPrice = i.PurchasePrice ?? (i.ReceiptItem != null ? (decimal?)i.ReceiptItem.UnitPrice : null),
                     Status = i.Status,
                 })
                 .ToListAsync(ct);
@@ -289,6 +290,42 @@ public class InventoryAuditService : IInventoryAuditService
                         CountedQuantity = counted,
                         Difference = counted - group.SystemQuantity,
                     });
+                }
+            }
+
+            if (audit.SubmittedCounts.Count > 0)
+            {
+                var compIds = audit.SubmittedCounts.Select(s => s.ComponentId).Distinct().ToList();
+                var receiptPrices = await _uow.Repository<StockReceiptItem>().QueryNoTracking()
+                    .Where(ri => compIds.Contains(ri.ComponentId) && ri.Receipt.Status == StockReceiptStatuses.Completed)
+                    .OrderByDescending(ri => ri.Receipt.ReceivedAt)
+                    .Select(ri => new { ri.ComponentId, ri.UnitPrice })
+                    .ToListAsync(ct);
+                var priceByComp = new Dictionary<Guid, decimal>();
+                foreach (var rp in receiptPrices)
+                    priceByComp.TryAdd(rp.ComponentId, rp.UnitPrice);
+
+                var missingByCompPrices = audit.MissingItems
+                    .GroupBy(m => m.ComponentId)
+                    .ToDictionary(g => g.Key, g => g.ToList());
+
+                foreach (var sc in audit.SubmittedCounts)
+                {
+                    if (missingByCompPrices.TryGetValue(sc.ComponentId, out var missingList) && missingList.Count > 0)
+                    {
+                        var knownPrices = missingList.Where(m => m.UnitPrice.HasValue).Select(m => m.UnitPrice!.Value).ToList();
+                        sc.UnitPrice = knownPrices.Count > 0
+                            ? knownPrices[0]
+                            : (priceByComp.TryGetValue(sc.ComponentId, out var p) ? p : (decimal?)null);
+                        sc.DifferenceValue = knownPrices.Count > 0
+                            ? -knownPrices.Sum()
+                            : (sc.UnitPrice.HasValue ? sc.Difference * sc.UnitPrice.Value : (decimal?)null);
+                    }
+                    else
+                    {
+                        sc.UnitPrice = priceByComp.TryGetValue(sc.ComponentId, out var p) ? p : (decimal?)null;
+                        sc.DifferenceValue = sc.UnitPrice.HasValue ? sc.Difference * sc.UnitPrice.Value : (decimal?)null;
+                    }
                 }
             }
         }

@@ -13,5 +13,7 @@ public class StockDisposalItemResponse
     public string? ItemCode { get; set; }
     public string? SerialNumber { get; set; }
     public int Quantity { get; set; }
+    public decimal? UnitPrice { get; set; }
+    public decimal? LineTotal => UnitPrice.HasValue ? UnitPrice.Value * Quantity : null;
     public string? Note { get; set; }
 }
