@@ -804,8 +804,24 @@ public class InventoryAuditService : IInventoryAuditService
                 RoomCode = i.Cabinet.Room.RoomCode,
                 Loan = i.BorrowItems
                     .Where(b => b.Status == BorrowItemStatuses.Issued)
-                    .Select(b => new { b.BorrowRequestId, b.BorrowRequest.RequestCode })
+                    .Select(b => new
+                    {
+                        b.BorrowRequestId,
+                        b.BorrowRequest.RequestCode,
+                        Slip = b.BorrowReturnSlipItems
+                            .Where(s => s.ReturnSlip.Status == "Pending" || s.ReturnSlip.Status == "Approved")
+                            .OrderByDescending(s => s.ReturnSlip.CreatedAt)
+                            .Select(s => new { s.ReturnSlipId, s.ReturnSlip.SlipCode })
+                            .FirstOrDefault(),
+                    })
                     .FirstOrDefault(),
+                DisposalReason = i.Status == ComponentItemStatuses.Retired
+                    ? i.StockDisposalItems
+                        .Where(sdi => sdi.Disposal.Status == StockDisposalStatuses.Completed)
+                        .OrderByDescending(sdi => sdi.Disposal.CreatedAt)
+                        .Select(sdi => sdi.Disposal.Reason)
+                        .FirstOrDefault()
+                    : null,
             })
             .ToListAsync(ct);
         var unitByCode = units.ToDictionary(u => u.ItemCode, StringComparer.OrdinalIgnoreCase);
@@ -856,7 +872,10 @@ public class InventoryAuditService : IInventoryAuditService
                     response.SameLab = unit.RoomId == roomId;
                     response.BorrowRequestId = unit.Loan?.BorrowRequestId;
                     response.BorrowRequestCode = unit.Loan?.RequestCode;
+                    response.ReturnSlipId = unit.Loan?.Slip?.ReturnSlipId;
+                    response.ReturnSlipCode = unit.Loan?.Slip?.SlipCode;
                     response.Resolution = ExtraResolution(unit.Status, cabinetId.HasValue ? unit.CabinetId == cabinetId.Value : unit.RoomId == roomId);
+                    response.RetiredDueToDamage = response.Resolution == "Retired" && IsDamageDisposalReason(unit.DisposalReason);
                 }
             }
 
@@ -868,10 +887,19 @@ public class InventoryAuditService : IInventoryAuditService
         return result;
     }
 
+    private static bool IsDamageDisposalReason(string? reason)
+    {
+        if (string.IsNullOrWhiteSpace(reason)) return false;
+        var lower = reason.ToLowerInvariant();
+        if (lower.Contains("mất") || lower.Contains("thiếu")) return false;
+        return lower.Contains("hư") || lower.Contains("hỏng") || lower.Contains("cháy");
+    }
+
     private static bool IsExtraUnresolved(AuditExtraResponse extra) =>
         extra.Resolution switch
         {
             "NoLabel" or "Unknown" => !extra.ReceiptId.HasValue,
+            "Retired" => !extra.RetiredDueToDamage && !extra.ReceiptId.HasValue,
             "Lost" or "Borrowed" => true,
             _ => false,
         };
@@ -1090,5 +1118,78 @@ public class InventoryAuditService : IInventoryAuditService
     {
         var audit = await GetAuditByIdAsync(auditId, ct);
         return SmartLab.BLL.Services.Reports.ExcelExport.BuildInventoryAudit(audit);
+    }
+
+    public async Task<AuditExtraResponse> LookupExtraAsync(Guid auditId, string itemCode, CancellationToken ct = default)
+    {
+        var audit = await _uow.Repository<InventoryAudit>().QueryNoTracking()
+                        .Where(a => a.AuditId == auditId)
+                        .Select(a => new { a.CabinetId, RoomId = a.RoomId ?? a.Cabinet!.RoomId })
+                        .FirstOrDefaultAsync(ct)
+                    ?? throw new NotFoundException("Không tìm thấy phiên kiểm kê");
+
+        var normalized = itemCode.Trim().ToUpperInvariant();
+        if (string.IsNullOrEmpty(normalized))
+            return new AuditExtraResponse { Resolution = "NoLabel" };
+
+        var unit = await _uow.Repository<ComponentItem>().QueryNoTracking()
+            .Where(i => i.ItemCode == normalized)
+            .Select(i => new
+            {
+                i.ItemId,
+                i.ItemCode,
+                i.SerialNumber,
+                i.Status,
+                i.ComponentId,
+                i.Component.ComponentName,
+                i.CabinetId,
+                i.Cabinet.CabinetCode,
+                i.Cabinet.RoomId,
+                RoomCode = i.Cabinet.Room.RoomCode,
+                Loan = i.BorrowItems
+                    .Where(b => b.Status == BorrowItemStatuses.Issued)
+                    .Select(b => new
+                    {
+                        b.BorrowRequestId,
+                        b.BorrowRequest.RequestCode,
+                        Slip = b.BorrowReturnSlipItems
+                            .Where(s => s.ReturnSlip.Status == "Pending" || s.ReturnSlip.Status == "Approved")
+                            .OrderByDescending(s => s.ReturnSlip.CreatedAt)
+                            .Select(s => new { s.ReturnSlipId, s.ReturnSlip.SlipCode })
+                            .FirstOrDefault(),
+                    })
+                    .FirstOrDefault(),
+                DisposalReason = i.Status == ComponentItemStatuses.Retired
+                    ? i.StockDisposalItems
+                        .Where(sdi => sdi.Disposal.Status == StockDisposalStatuses.Completed)
+                        .OrderByDescending(sdi => sdi.Disposal.CreatedAt)
+                        .Select(sdi => sdi.Disposal.Reason)
+                        .FirstOrDefault()
+                    : null,
+            })
+            .FirstOrDefaultAsync(ct);
+
+        if (unit == null)
+            return new AuditExtraResponse { ItemCode = normalized, Resolution = "Unknown" };
+
+        var resolution = ExtraResolution(unit.Status, audit.CabinetId.HasValue ? unit.CabinetId == audit.CabinetId.Value : unit.RoomId == audit.RoomId);
+        return new AuditExtraResponse
+        {
+            ItemCode = unit.ItemCode,
+            ItemId = unit.ItemId,
+            SerialNumber = unit.SerialNumber,
+            ComponentId = unit.ComponentId,
+            ComponentName = unit.ComponentName,
+            ItemCabinetId = unit.CabinetId,
+            ItemCabinetCode = unit.CabinetCode,
+            ItemRoomCode = unit.RoomCode,
+            SameLab = unit.RoomId == audit.RoomId,
+            BorrowRequestId = unit.Loan?.BorrowRequestId,
+            BorrowRequestCode = unit.Loan?.RequestCode,
+            ReturnSlipId = unit.Loan?.Slip?.ReturnSlipId,
+            ReturnSlipCode = unit.Loan?.Slip?.SlipCode,
+            Resolution = resolution,
+            RetiredDueToDamage = resolution == "Retired" && IsDamageDisposalReason(unit.DisposalReason),
+        };
     }
 }

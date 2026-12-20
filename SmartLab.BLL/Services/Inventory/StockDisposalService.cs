@@ -220,6 +220,12 @@ public class StockDisposalService : IStockDisposalService
         return disposal;
     }
 
+    public async Task<int> GetLostDisposalWaitDaysAsync(CancellationToken ct = default)
+    {
+        var days = await SystemSettingValues.GetIntAsync(_uow, SystemSettingKeys.LostDisposalWaitDays, ct);
+        return Math.Max(0, days ?? 7);
+    }
+
     public async Task<StockDisposalDetailResponse> CreateDisposalAsync(
         CreateStockDisposalRequest request, CancellationToken ct = default)
     {
@@ -304,6 +310,32 @@ public class StockDisposalService : IStockDisposalService
                         .AnyAsync(sdi => sdi.ItemId == item.ItemId && sdi.Disposal.Status != StockDisposalStatuses.Cancelled, ct);
                     if (alreadyDisposed)
                         throw new ConflictException($"Thiết bị {item.ItemCode} đã được lập phiếu xuất hủy / xuất giảm kho");
+
+                    if (item.Status == ComponentItemStatuses.Lost)
+                    {
+                        var waitDays = await GetLostDisposalWaitDaysAsync(ct);
+                        if (waitDays > 0)
+                        {
+                            var lostAuditAt = await _uow.Repository<InventoryTransaction>().QueryNoTracking()
+                                .Where(t => t.ItemId == item.ItemId && t.Type == InventoryTransactionTypes.Retire && t.AuditId != null)
+                                .OrderByDescending(t => t.CreatedAt)
+                                .Select(t => (DateTime?)t.CreatedAt)
+                                .FirstOrDefaultAsync(ct);
+                            var lostIssueAt = await _uow.Repository<IssueReport>().QueryNoTracking()
+                                .Where(r => r.ComponentItemId == item.ItemId && r.IssueType == IssueTypes.Lost && r.Status != IssueReportStatuses.Rejected)
+                                .OrderByDescending(r => r.CreatedAt)
+                                .Select(r => (DateTime?)r.CreatedAt)
+                                .FirstOrDefaultAsync(ct);
+                            var lostAt = lostAuditAt ?? lostIssueAt ?? item.UpdatedAt;
+                            var eligibleAt = lostAt.AddDays(waitDays);
+                            if (now < eligibleAt)
+                            {
+                                var eligibleVn = eligibleAt.AddHours(7);
+                                throw new ConflictException(
+                                    $"Thiết bị {item.ItemCode} đang trong thời gian chờ tìm kiếm ({waitDays} ngày từ khi báo thất lạc). Có thể lập phiếu xuất hủy sau {eligibleVn:dd/MM/yyyy HH:mm}");
+                            }
+                        }
+                    }
                 }
             }
 
