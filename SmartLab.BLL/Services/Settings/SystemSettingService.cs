@@ -29,6 +29,7 @@ public class SystemSettingService : ISystemSettingService
         [SystemSettingKeys.BorrowOverdueLecturerAlertDays] = "Sau bao nhiêu ngày quá hạn thì báo giảng viên phụ trách lớp",
         [SystemSettingKeys.ClassMaxStudentsLimit] = "Sĩ số tối đa được phép đặt cho một lớp",
         [SystemSettingKeys.ClassDefaultMaxStudents] = "Sĩ số mặc định khi tạo lớp mà không nhập sĩ số",
+        [SystemSettingKeys.LostDisposalWaitDays] = "Số ngày chờ tìm kiếm trước khi được lập phiếu xuất hủy đối với linh kiện thất lạc (0 = cho hủy ngay)",
     };
 
     private readonly IUnitOfWork _uow;
@@ -140,6 +141,11 @@ public class SystemSettingService : ISystemSettingService
             var limit = await ClassSizeRules.GetMaxStudentsLimitAsync(_uow, ct);
             if (number < ClassRules.MinStudents || number > limit)
                 throw new BadRequestException($"Sĩ số mặc định phải từ {ClassRules.MinStudents} đến {limit} (sĩ số tối đa hiện tại)");
+        }
+        else if (key == SystemSettingKeys.LostDisposalWaitDays)
+        {
+            if (number < 0 || number > MaxDaysOrTimes)
+                throw new BadRequestException($"Thời gian chờ xuất hủy phải từ 0 đến {MaxDaysOrTimes} ngày");
         }
         else if (number < 1 || number > MaxDaysOrTimes)
         {

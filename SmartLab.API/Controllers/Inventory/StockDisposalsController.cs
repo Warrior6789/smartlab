@@ -22,6 +22,15 @@ public class StockDisposalsController : ControllerBase
         _stockDisposalService = stockDisposalService;
     }
 
+    /// <summary>Số ngày chờ tìm kiếm trước khi được lập phiếu xuất hủy hàng thất lạc.</summary>
+    [HttpGet("lost-wait-days")]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetLostWaitDays(CancellationToken ct)
+    {
+        var waitDays = await _stockDisposalService.GetLostDisposalWaitDaysAsync(ct);
+        return Ok(ApiResponse<object>.Ok(new { waitDays }));
+    }
+
     /// <summary>Danh sách phiếu xuất hủy / thanh lý (phân trang, lọc theo phòng, trạng thái, từ khóa).</summary>
     [HttpGet]
     [ProducesResponseType(typeof(ApiResponse<PagedResult<StockDisposalResponse>>), StatusCodes.Status200OK)]
