@@ -6,13 +6,13 @@ using SmartLab.BLL.Interfaces.Teamwork;
 namespace SmartLab.BLL.Services.Teamwork;
 
 /// <summary>
-/// Background loop: one minute after startup, then every 10 minutes, handles team formation deadlines. Errors are logged and
+/// Background loop: one minute after startup, then every 60 minutes, handles team formation deadlines. Errors are logged and
 /// the loop keeps going.
 /// </summary>
 public class TeamFormationWorker : BackgroundService
 {
     private static readonly TimeSpan FirstDelay = TimeSpan.FromMinutes(1);
-    private static readonly TimeSpan Interval = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan Interval = TimeSpan.FromMinutes(60);
 
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<TeamFormationWorker> _logger;
