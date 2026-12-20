@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using SmartLab.BLL.Common;
 using SmartLab.BLL.Constants;
 using SmartLab.BLL.DTOs.Inventory;
@@ -16,8 +17,7 @@ public class InventoryTransactionService : IInventoryTransactionService
         _uow = uow;
     }
 
-    public Task<PagedResult<InventoryTransactionResponse>> GetTransactionsAsync(
-        InventoryTransactionQueryParams query, PageParams paging, CancellationToken ct = default)
+    private IQueryable<InventoryTransaction> ApplyFilters(InventoryTransactionQueryParams query)
     {
         var transactions = _uow.Repository<InventoryTransaction>().QueryNoTracking();
 
@@ -58,9 +58,33 @@ public class InventoryTransactionService : IInventoryTransactionService
             transactions = transactions.Where(t => t.CreatedAt < toExclusive);
         }
 
-        var result = ToResponses(transactions.OrderByDescending(t => t.CreatedAt).ThenBy(t => t.TransactionId));
+        return transactions;
+    }
 
+    public Task<PagedResult<InventoryTransactionResponse>> GetTransactionsAsync(
+        InventoryTransactionQueryParams query, PageParams paging, CancellationToken ct = default)
+    {
+        var transactions = ApplyFilters(query);
+        var result = ToResponses(transactions.OrderByDescending(t => t.CreatedAt).ThenBy(t => t.TransactionId));
         return PagedResult<InventoryTransactionResponse>.CreateAsync(result, paging, ct);
+    }
+
+    public async Task<InventoryTransactionSummaryResponse> GetSummaryAsync(
+        InventoryTransactionQueryParams query, CancellationToken ct = default)
+    {
+        var transactions = ApplyFilters(query);
+        var summary = await transactions
+            .GroupBy(_ => 1)
+            .Select(g => new InventoryTransactionSummaryResponse
+            {
+                TotalTransactions = g.Count(),
+                TotalIncrease = g.Sum(t => t.QuantityChange > 0 ? t.QuantityChange : 0),
+                TotalDecrease = g.Sum(t => t.QuantityChange < 0 ? -t.QuantityChange : 0),
+                NetChange = g.Sum(t => t.QuantityChange),
+            })
+            .FirstOrDefaultAsync(ct);
+
+        return summary ?? new InventoryTransactionSummaryResponse();
     }
 
     internal static IQueryable<InventoryTransactionResponse> ToResponses(IQueryable<InventoryTransaction> transactions) =>

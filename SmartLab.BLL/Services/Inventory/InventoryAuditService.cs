@@ -204,7 +204,7 @@ public class InventoryAuditService : IInventoryAuditService
                 .FirstAsync(ct);
             audit.Draft = InventoryAuditDraftMappings.FromJson(draft.Draft, draft.DraftSavedAt);
         }
-        else if (audit.Status == InventoryAuditStatuses.Submitted)
+        else if (audit.Status == InventoryAuditStatuses.Submitted || audit.Status == InventoryAuditStatuses.Completed)
         {
             audit.SubmittedCounts = await _uow.Repository<InventoryAuditCount>().QueryNoTracking()
                 .Where(c => c.AuditId == auditId)
@@ -241,8 +241,10 @@ public class InventoryAuditService : IInventoryAuditService
             var includeTracked = audit.TrackingType == null || audit.TrackingType != ComponentTrackingTypes.Consumable;
             if (includeTracked)
             {
+                var missingIds = audit.MissingItems.Select(m => m.ItemId).ToList();
                 var itemQuery = _uow.Repository<ComponentItem>().QueryNoTracking()
-                    .Where(i => i.Status == ComponentItemStatuses.Available && i.Cabinet.RoomId == audit.RoomId);
+                    .Where(i => (i.Status == ComponentItemStatuses.Available || missingIds.Contains(i.ItemId))
+                                && i.Cabinet.RoomId == audit.RoomId);
                 if (audit.CabinetId.HasValue)
                     itemQuery = itemQuery.Where(i => i.CabinetId == audit.CabinetId.Value);
                 if (!string.IsNullOrEmpty(audit.TrackingType))
@@ -288,7 +290,8 @@ public class InventoryAuditService : IInventoryAuditService
                 }
             }
         }
-        else
+
+        if (audit.Status != InventoryAuditStatuses.InProgress && audit.Status != InventoryAuditStatuses.Submitted)
         {
             audit.Differences = await InventoryTransactionService.ToResponses(
                     _uow.Repository<InventoryTransaction>().QueryNoTracking()

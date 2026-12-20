@@ -76,6 +76,11 @@ public class StockDisposalService : IStockDisposalService
                 ReviewedAt = d.ReviewedAt,
                 ReviewNote = d.ReviewNote,
                 ItemCount = d.StockDisposalItems.Count,
+                TotalQuantity = d.StockDisposalItems.Sum(i => (int?)i.Quantity) ?? 0,
+                ComponentSummary = d.StockDisposalItems
+                    .OrderBy(i => i.DisposalItemId)
+                    .Select(i => i.Component.ComponentName)
+                    .FirstOrDefault(),
             });
 
         return PagedResult<StockDisposalResponse>.CreateAsync(result, paging, ct);
