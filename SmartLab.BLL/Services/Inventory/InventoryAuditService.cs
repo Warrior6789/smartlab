@@ -87,7 +87,7 @@ public class InventoryAuditService : IInventoryAuditService
                 ReviewNote = a.ReviewNote,
                 DifferenceCount = a.Status == InventoryAuditStatuses.Completed
                     ? a.InventoryTransactions.Count
-                    : a.InventoryAuditCounts.Count(c => c.CountedQuantity != c.SystemQuantity) + a.Items.Count,
+                    : a.InventoryAuditCounts.Count(c => c.CountedQuantity != c.SystemQuantity && c.Component.TrackingType == ComponentTrackingTypes.Consumable) + a.Items.Count,
             });
 
         var page = await PagedResult<InventoryAuditResponse>.CreateAsync(result, paging, ct);
@@ -130,7 +130,7 @@ public class InventoryAuditService : IInventoryAuditService
                             ReviewNote = a.ReviewNote,
                             DifferenceCount = a.Status == InventoryAuditStatuses.Completed
                                 ? a.InventoryTransactions.Count
-                                : a.InventoryAuditCounts.Count(c => c.CountedQuantity != c.SystemQuantity) + a.Items.Count,
+                                : a.InventoryAuditCounts.Count(c => c.CountedQuantity != c.SystemQuantity && c.Component.TrackingType == ComponentTrackingTypes.Consumable) + a.Items.Count,
                         })
                         .FirstOrDefaultAsync(ct)
                     ?? throw new NotFoundException("Không tìm thấy phiên kiểm kê");
@@ -273,8 +273,10 @@ public class InventoryAuditService : IInventoryAuditService
                     .GroupBy(m => m.ComponentId)
                     .ToDictionary(g => g.Key, g => g.Count());
 
+                var existingIds = audit.SubmittedCounts.Select(s => s.ComponentId).ToHashSet();
                 foreach (var group in trackedGroups)
                 {
+                    if (existingIds.Contains(group.ComponentId)) continue;
                     var missing = missingByComponent.GetValueOrDefault(group.ComponentId);
                     var counted = Math.Max(0, group.SystemQuantity - missing);
                     audit.SubmittedCounts.Add(new AuditSubmittedCountResponse
@@ -526,6 +528,39 @@ public class InventoryAuditService : IInventoryAuditService
                     SystemQuantity = systemQuantities.GetValueOrDefault(count.ComponentId),
                     CountedQuantity = count.CountedQuantity
                                       ?? throw new BadRequestException("Số đếm thực tế là bắt buộc"),
+                });
+            }
+        }
+
+        var includeTrackedSnapshot = audit.TrackingType == null || audit.TrackingType != ComponentTrackingTypes.Consumable;
+        if (includeTrackedSnapshot)
+        {
+            var itemQuery = _uow.Repository<ComponentItem>().QueryNoTracking()
+                .Where(i => i.Status == ComponentItemStatuses.Available && i.Cabinet.RoomId == audit.RoomId);
+            if (audit.CabinetId.HasValue)
+                itemQuery = itemQuery.Where(i => i.CabinetId == audit.CabinetId.Value);
+            if (!string.IsNullOrEmpty(audit.TrackingType))
+                itemQuery = itemQuery.Where(i => i.Component.TrackingType == audit.TrackingType);
+
+            var trackedGroups = await itemQuery
+                .GroupBy(i => i.ComponentId)
+                .Select(g => new { ComponentId = g.Key, SystemQuantity = g.Count() })
+                .ToListAsync(ct);
+
+            var missingByComp = tracked.Items
+                .GroupBy(i => i.ComponentId)
+                .ToDictionary(g => g.Key, g => g.Count());
+
+            var alreadyAdded = tracked.InventoryAuditCounts.Select(c => c.ComponentId).ToHashSet();
+            foreach (var group in trackedGroups)
+            {
+                if (alreadyAdded.Contains(group.ComponentId)) continue;
+                var missing = missingByComp.GetValueOrDefault(group.ComponentId);
+                tracked.InventoryAuditCounts.Add(new InventoryAuditCount
+                {
+                    ComponentId = group.ComponentId,
+                    SystemQuantity = group.SystemQuantity,
+                    CountedQuantity = Math.Max(0, group.SystemQuantity - missing),
                 });
             }
         }
@@ -911,7 +946,9 @@ public class InventoryAuditService : IInventoryAuditService
     private async Task ApplyConsumableCountsAsync(Guid auditId, Guid roomId, Guid? cabinetId, Guid userId, DateTime now, CancellationToken ct)
     {
         var counts = await _uow.Repository<InventoryAuditCount>().QueryNoTracking()
-            .Where(c => c.AuditId == auditId && c.CountedQuantity != c.SystemQuantity)
+            .Where(c => c.AuditId == auditId
+                        && c.CountedQuantity != c.SystemQuantity
+                        && c.Component.TrackingType == ComponentTrackingTypes.Consumable)
             .ToListAsync(ct);
 
         var stocks = _uow.Repository<ConsumableStock>();
