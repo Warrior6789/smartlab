@@ -915,22 +915,56 @@ public class InventoryAuditService : IInventoryAuditService
             return new Dictionary<Guid, int>();
 
         var codes = extras.Where(e => e.ItemCode != null).Select(e => e.ItemCode!).Distinct().ToList();
-        var statusByCode = codes.Count == 0
-            ? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        var items = codes.Count == 0
+            ? new Dictionary<string, (Guid ItemId, string Status)>(StringComparer.OrdinalIgnoreCase)
             : (await _uow.Repository<ComponentItem>().QueryNoTracking()
                     .Where(i => codes.Contains(i.ItemCode))
-                    .Select(i => new { i.ItemCode, i.Status })
+                    .Select(i => new { i.ItemCode, i.ItemId, i.Status })
                     .ToListAsync(ct))
-                .ToDictionary(i => i.ItemCode, i => i.Status, StringComparer.OrdinalIgnoreCase);
+                .ToDictionary(i => i.ItemCode, i => (i.ItemId, i.Status), StringComparer.OrdinalIgnoreCase);
+
+        var retiredItemIds = items.Values
+            .Where(v => v.Status == ComponentItemStatuses.Retired)
+            .Select(v => v.ItemId)
+            .Distinct()
+            .ToList();
+
+        var damagedRetiredIds = new HashSet<Guid>();
+        if (retiredItemIds.Count > 0)
+        {
+            var disposalReasons = await _uow.Repository<StockDisposalItem>().QueryNoTracking()
+                .Where(di => di.ItemId != null && retiredItemIds.Contains(di.ItemId.Value) && di.Disposal.Status == StockDisposalStatuses.Completed)
+                .OrderByDescending(di => di.Disposal.CreatedAt)
+                .Select(di => new { ItemId = di.ItemId!.Value, di.Disposal.Reason })
+                .ToListAsync(ct);
+
+            var latestReasonByItem = new Dictionary<Guid, string?>();
+            foreach (var dr in disposalReasons)
+                latestReasonByItem.TryAdd(dr.ItemId, dr.Reason);
+
+            foreach (var (itemId, reason) in latestReasonByItem)
+            {
+                if (IsDamageDisposalReason(reason))
+                    damagedRetiredIds.Add(itemId);
+            }
+        }
 
         var counts = new Dictionary<Guid, int>();
         foreach (var extra in extras)
         {
-            var unresolved = extra.ItemCode == null
-                ? !extra.ReceiptId.HasValue
-                : !statusByCode.TryGetValue(extra.ItemCode, out var itemStatus)
-                    ? !extra.ReceiptId.HasValue
-                    : itemStatus == ComponentItemStatuses.Lost || itemStatus == ComponentItemStatuses.Borrowed;
+            bool unresolved;
+            if (extra.ItemCode == null || !items.TryGetValue(extra.ItemCode, out var info))
+            {
+                unresolved = !extra.ReceiptId.HasValue;
+            }
+            else if (info.Status == ComponentItemStatuses.Retired)
+            {
+                unresolved = !damagedRetiredIds.Contains(info.ItemId) && !extra.ReceiptId.HasValue;
+            }
+            else
+            {
+                unresolved = info.Status == ComponentItemStatuses.Lost || info.Status == ComponentItemStatuses.Borrowed;
+            }
 
             if (unresolved)
                 counts[extra.AuditId] = counts.GetValueOrDefault(extra.AuditId) + 1;
