@@ -15,4 +15,7 @@ public class AuditSubmittedCountResponse
 
     /// <summary>CountedQuantity - SystemQuantity: negative = missing, positive = more than recorded.</summary>
     public int Difference { get; set; }
+
+    public decimal? UnitPrice { get; set; }
+    public decimal? DifferenceValue { get; set; }
 }

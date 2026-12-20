@@ -30,7 +30,7 @@ public class StockDisposalService : IStockDisposalService
 
     private bool IsAdmin => _currentUser.Roles.Contains(RoleNames.Admin);
 
-    public Task<PagedResult<StockDisposalResponse>> GetDisposalsAsync(
+    public async Task<PagedResult<StockDisposalResponse>> GetDisposalsAsync(
         StockDisposalQueryParams query, PageParams paging, CancellationToken ct = default)
     {
         var disposals = _uow.Repository<StockDisposal>().QueryNoTracking();
@@ -77,13 +77,73 @@ public class StockDisposalService : IStockDisposalService
                 ReviewNote = d.ReviewNote,
                 ItemCount = d.StockDisposalItems.Count,
                 TotalQuantity = d.StockDisposalItems.Sum(i => (int?)i.Quantity) ?? 0,
+                TotalValue = d.StockDisposalItems.Sum(i =>
+                    (decimal?)i.Quantity * (i.Item != null
+                        ? (i.Item.PurchasePrice ?? (i.Item.ReceiptItem != null ? (decimal?)i.Item.ReceiptItem.UnitPrice : null))
+                        : null)),
                 ComponentSummary = d.StockDisposalItems
                     .OrderBy(i => i.DisposalItemId)
                     .Select(i => i.Component.ComponentName)
                     .FirstOrDefault(),
             });
 
-        return PagedResult<StockDisposalResponse>.CreateAsync(result, paging, ct);
+        return await EnrichDisposalsValueAsync(await PagedResult<StockDisposalResponse>.CreateAsync(result, paging, ct), ct);
+    }
+
+    private async Task<PagedResult<StockDisposalResponse>> EnrichDisposalsValueAsync(
+        PagedResult<StockDisposalResponse> page, CancellationToken ct)
+    {
+        if (page.Items.Count == 0) return page;
+        var ids = page.Items.Select(x => x.DisposalId).ToList();
+        var itemRows = await _uow.Repository<StockDisposalItem>().QueryNoTracking()
+            .Where(i => ids.Contains(i.DisposalId))
+            .Select(i => new
+            {
+                i.DisposalId,
+                i.ComponentId,
+                i.Quantity,
+                ExactPrice = i.Item != null
+                    ? (i.Item.PurchasePrice ?? (i.Item.ReceiptItem != null ? (decimal?)i.Item.ReceiptItem.UnitPrice : null))
+                    : null,
+                IsUntracked = i.ItemId == null,
+            })
+            .ToListAsync(ct);
+
+        var untrackedCompIds = itemRows.Where(r => r.IsUntracked && r.ExactPrice == null).Select(r => r.ComponentId).Distinct().ToList();
+        var fallbackPrices = await GetLatestReceiptPricesAsync(untrackedCompIds, ct);
+
+        var byDisposal = itemRows.GroupBy(r => r.DisposalId).ToDictionary(g => g.Key, g => g.ToList());
+        foreach (var d in page.Items)
+        {
+            if (!byDisposal.TryGetValue(d.DisposalId, out var lines)) continue;
+            decimal sum = 0;
+            var hasAny = false;
+            foreach (var line in lines)
+            {
+                var price = line.ExactPrice ?? (line.IsUntracked && fallbackPrices.TryGetValue(line.ComponentId, out var fp) ? fp : (decimal?)null);
+                if (price.HasValue)
+                {
+                    sum += price.Value * line.Quantity;
+                    hasAny = true;
+                }
+            }
+            d.TotalValue = hasAny ? sum : null;
+        }
+        return page;
+    }
+
+    private async Task<Dictionary<Guid, decimal>> GetLatestReceiptPricesAsync(List<Guid> componentIds, CancellationToken ct)
+    {
+        if (componentIds.Count == 0) return new Dictionary<Guid, decimal>();
+        var rows = await _uow.Repository<StockReceiptItem>().QueryNoTracking()
+            .Where(ri => componentIds.Contains(ri.ComponentId) && ri.Receipt.Status == StockReceiptStatuses.Completed)
+            .OrderByDescending(ri => ri.Receipt.ReceivedAt)
+            .Select(ri => new { ri.ComponentId, ri.UnitPrice })
+            .ToListAsync(ct);
+        var map = new Dictionary<Guid, decimal>();
+        foreach (var row in rows)
+            map.TryAdd(row.ComponentId, row.UnitPrice);
+        return map;
     }
 
     public async Task<StockDisposalDetailResponse> GetDisposalByIdAsync(Guid disposalId, CancellationToken ct = default)
@@ -123,12 +183,30 @@ public class StockDisposalService : IStockDisposalService
                                        ItemCode = i.Item != null ? i.Item.ItemCode : null,
                                        SerialNumber = i.Item != null ? i.Item.SerialNumber : null,
                                        Quantity = i.Quantity,
+                                       UnitPrice = i.Item != null
+                                           ? (i.Item.PurchasePrice ?? (i.Item.ReceiptItem != null ? (decimal?)i.Item.ReceiptItem.UnitPrice : null))
+                                           : null,
                                        Note = i.Note,
                                    })
                                    .ToList(),
                            })
                            .FirstOrDefaultAsync(ct)
                        ?? throw new NotFoundException("Không tìm thấy phiếu xuất hủy");
+
+        var needFallbackIds = disposal.Items
+            .Where(i => i.ItemId == null && i.UnitPrice == null)
+            .Select(i => i.ComponentId)
+            .Distinct()
+            .ToList();
+        if (needFallbackIds.Count > 0)
+        {
+            var fallbackPrices = await GetLatestReceiptPricesAsync(needFallbackIds, ct);
+            foreach (var item in disposal.Items)
+            {
+                if (item.ItemId == null && item.UnitPrice == null && fallbackPrices.TryGetValue(item.ComponentId, out var fp))
+                    item.UnitPrice = fp;
+            }
+        }
 
         if (!IsApprover && !IsAdmin)
         {

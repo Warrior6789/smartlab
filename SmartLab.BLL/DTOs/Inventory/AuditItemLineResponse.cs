@@ -11,5 +11,6 @@ public class AuditItemLineResponse
     public string ComponentName { get; set; } = string.Empty;
     public string Unit { get; set; } = string.Empty;
     public string? CabinetCode { get; set; }
+    public decimal? UnitPrice { get; set; }
     public string Status { get; set; } = string.Empty;
 }
