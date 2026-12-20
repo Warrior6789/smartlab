@@ -42,6 +42,8 @@ public interface IReportService
 
     Task<DashboardResponse> GetDashboardAsync(CancellationToken ct = default);
 
+    Task<AnnualAuditReportResponse> GetAnnualAuditReportAsync(int year, Guid? roomId, CancellationToken ct = default);
+
     Task<ExportFileResponse> ExportStockSummaryAsync(StockSummaryQueryParams query, CancellationToken ct = default);
 
     Task<ExportFileResponse> ExportInOutBalanceAsync(InOutBalanceQueryParams query, CancellationToken ct = default);

@@ -30,6 +30,10 @@ public class SystemSettingService : ISystemSettingService
         [SystemSettingKeys.ClassMaxStudentsLimit] = "Sĩ số tối đa được phép đặt cho một lớp",
         [SystemSettingKeys.ClassDefaultMaxStudents] = "Sĩ số mặc định khi tạo lớp mà không nhập sĩ số",
         [SystemSettingKeys.LostDisposalWaitDays] = "Số ngày chờ tìm kiếm trước khi được lập phiếu xuất hủy đối với linh kiện thất lạc (0 = cho hủy ngay)",
+        [SystemSettingKeys.AuditTargetAccuracyPct] = "Ngưỡng độ chính xác tồn kho tối thiểu khi kiểm kê năm (%, mặc định 95%)",
+        [SystemSettingKeys.AuditMaxDiscrepancyValuePct] = "Ngưỡng tỷ lệ giá trị lệch kiểm kê tối đa cho phép (%, mặc định 2%)",
+        [SystemSettingKeys.AuditMaxLossRatePct] = "Ngưỡng tỷ lệ mất tài sản tối đa trong năm (%, mặc định 1%)",
+        [SystemSettingKeys.AuditPlannedPerYear] = "Số đợt kiểm kê dự kiến mỗi năm để đánh giá đúng kế hoạch (mặc định 4)",
     };
 
     private readonly IUnitOfWork _uow;
@@ -146,6 +150,21 @@ public class SystemSettingService : ISystemSettingService
         {
             if (number < 0 || number > MaxDaysOrTimes)
                 throw new BadRequestException($"Thời gian chờ xuất hủy phải từ 0 đến {MaxDaysOrTimes} ngày");
+        }
+        else if (key == SystemSettingKeys.AuditTargetAccuracyPct)
+        {
+            if (number < 1 || number > 100)
+                throw new BadRequestException("Ngưỡng độ chính xác tồn kho phải từ 1 đến 100%");
+        }
+        else if (key == SystemSettingKeys.AuditMaxDiscrepancyValuePct || key == SystemSettingKeys.AuditMaxLossRatePct)
+        {
+            if (number < 0 || number > 100)
+                throw new BadRequestException("Ngưỡng tỷ lệ phải từ 0 đến 100%");
+        }
+        else if (key == SystemSettingKeys.AuditPlannedPerYear)
+        {
+            if (number < 1 || number > MaxSupplementaryTimes)
+                throw new BadRequestException($"Số đợt kiểm kê dự kiến mỗi năm phải từ 1 đến {MaxSupplementaryTimes}");
         }
         else if (number < 1 || number > MaxDaysOrTimes)
         {

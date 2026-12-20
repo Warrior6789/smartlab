@@ -98,6 +98,17 @@ public class ReportsController : ControllerBase
         return Ok(ApiResponse<LossReportResponse>.Ok(result));
     }
 
+    /// <summary>Báo cáo kiểm kê năm theo kho: 4 chỉ số đánh giá, kết luận, độ chính xác từng đợt và top linh kiện hay lệch (chỉ Admin, quản lý kho).</summary>
+    [HttpGet("inventory/annual-audit")]
+    [ProducesResponseType(typeof(ApiResponse<AnnualAuditReportResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> GetAnnualAuditReport([FromQuery] int? year, [FromQuery] Guid? roomId, CancellationToken ct)
+    {
+        var targetYear = year ?? DateTime.UtcNow.AddHours(7).Year;
+        var result = await _reportService.GetAnnualAuditReportAsync(targetYear, roomId, ct);
+        return Ok(ApiResponse<AnnualAuditReportResponse>.Ok(result));
+    }
+
     /// <summary>Thiết bị giá trị cao sắp hết bảo hành trong days ngày tới (mặc định 30), hết sớm nhất trước (chỉ Admin, quản lý kho).</summary>
     [HttpGet("inventory/warranty-expiring")]
     [ProducesResponseType(typeof(ApiResponse<PagedResult<WarrantyExpiringResponse>>), StatusCodes.Status200OK)]

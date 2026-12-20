@@ -38,6 +38,7 @@ internal static class ExcelExport
             sheet.Cell(row, 11).Value = r.IsLowStock ? "Thiếu hàng" : "Bình thường";
         }
 
+        ApplyTableBorders(sheet, 1, rows.Count + 1, headers.Length);
         FinalizeSheet(sheet, headers.Length);
         return ToResponse(workbook, $"BaoCao_TonKho_{DateTime.UtcNow:yyyyMMdd_HHmm}.xlsx");
     }
@@ -81,6 +82,7 @@ internal static class ExcelExport
             }
         }
 
+        ApplyTableBorders(sheet, 5, rows.Count + 5, headers.Length);
         FinalizeSheet(sheet, headers.Length);
         return ToResponse(workbook, $"BaoCao_XuatNhapTon_{DateTime.UtcNow:yyyyMMdd_HHmm}.xlsx");
     }
@@ -115,6 +117,7 @@ internal static class ExcelExport
             sheet.Cell(row, 7).Value = item.Value;
         }
 
+        ApplyTableBorders(sheet, 5, report.Items.Count + 5, headers.Length);
         FinalizeSheet(sheet, headers.Length);
         return ToResponse(workbook, $"BaoCao_HaoHut_{DateTime.UtcNow:yyyyMMdd_HHmm}.xlsx");
     }
@@ -151,6 +154,7 @@ internal static class ExcelExport
             sheet.Cell(row, 9).Value = itemsText;
         }
 
+        ApplyTableBorders(sheet, 1, rows.Count + 1, headers.Length);
         FinalizeSheet(sheet, headers.Length);
         return ToResponse(workbook, $"BaoCao_QuaHan_{DateTime.UtcNow:yyyyMMdd_HHmm}.xlsx");
     }
@@ -670,6 +674,7 @@ internal static class ExcelExport
                 unitSheet.Cell(r, 6).Value = u.HardwareVersion ?? "";
                 unitSheet.Cell(r, 7).Value = u.WarrantyExpiresAt?.ToString("dd/MM/yyyy") ?? "";
             }
+            ApplyTableBorders(unitSheet, 1, allUnits.Count + 1, unitHeaders.Length);
             FinalizeSheet(unitSheet, unitHeaders.Length);
         }
 
@@ -683,8 +688,20 @@ internal static class ExcelExport
             var cell = sheet.Cell(headerRow, i + 1);
             cell.Value = headers[i];
             cell.Style.Font.Bold = true;
-            cell.Style.Fill.BackgroundColor = XLColor.LightGray;
+            cell.Style.Font.FontColor = XLColor.White;
+            cell.Style.Fill.BackgroundColor = XLColor.FromHtml("#1E3A8A");
+            cell.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
         }
+        sheet.Row(headerRow).Height = 22;
+    }
+
+    private static void ApplyTableBorders(IXLWorksheet sheet, int startRow, int endRow, int colCount)
+    {
+        var range = sheet.Range(startRow, 1, Math.Max(startRow, endRow), colCount);
+        range.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
+        range.Style.Border.InsideBorder = XLBorderStyleValues.Thin;
+        range.Style.Border.OutsideBorderColor = XLColor.FromHtml("#CBD5E1");
+        range.Style.Border.InsideBorderColor = XLColor.FromHtml("#CBD5E1");
     }
 
     private static void FinalizeSheet(IXLWorksheet sheet, int columnCount)
