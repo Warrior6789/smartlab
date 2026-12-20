@@ -6,6 +6,7 @@ using SmartLab.BLL.DTOs.Common;
 using SmartLab.BLL.DTOs.Reports;
 using SmartLab.BLL.External.CurrentUser;
 using SmartLab.BLL.Interfaces.Reports;
+using SmartLab.BLL.Services.Settings;
 using SmartLab.DAL.Entities;
 using SmartLab.DAL.UnitOfWork;
 
@@ -1233,6 +1234,243 @@ public class ReportService : IReportService
     {
         var page = await GetOverdueBorrowsAsync(query, new PageParams { Page = 1, Size = 5000 }, ct);
         return ExcelExport.BuildOverdueBorrows(page.Items);
+    }
+
+    public async Task<AnnualAuditReportResponse> GetAnnualAuditReportAsync(
+        int year, Guid? roomId, CancellationToken ct = default)
+    {
+        var scope = await GetScopeAsync(ct);
+        EnsureSeesMoney(scope);
+
+        var safeYear = Math.Clamp(year, 2000, 2100);
+        var fromUtc = DateTime.SpecifyKind(new DateTime(safeYear, 1, 1).AddHours(-7), DateTimeKind.Utc);
+        var toExclusiveUtc = DateTime.SpecifyKind(new DateTime(safeYear + 1, 1, 1).AddHours(-7), DateTimeKind.Utc);
+
+        var targetAccuracyPct = Math.Clamp(await SystemSettingValues.GetIntAsync(_uow, SystemSettingKeys.AuditTargetAccuracyPct, ct) ?? 95, 1, 100);
+        var maxDiscrepancyPct = Math.Clamp(await SystemSettingValues.GetIntAsync(_uow, SystemSettingKeys.AuditMaxDiscrepancyValuePct, ct) ?? 2, 0, 100);
+        var maxLossRatePct = Math.Clamp(await SystemSettingValues.GetIntAsync(_uow, SystemSettingKeys.AuditMaxLossRatePct, ct) ?? 1, 0, 100);
+        var plannedAudits = Math.Clamp(await SystemSettingValues.GetIntAsync(_uow, SystemSettingKeys.AuditPlannedPerYear, ct) ?? 4, 1, 50);
+
+        var auditQuery = _uow.Repository<InventoryAudit>().QueryNoTracking()
+            .Where(a => a.Status == InventoryAuditStatuses.Completed
+                        && a.AuditDate >= fromUtc
+                        && a.AuditDate < toExclusiveUtc);
+        if (roomId.HasValue)
+            auditQuery = auditQuery.Where(a => a.RoomId == roomId.Value);
+
+        var audits = await auditQuery
+            .OrderBy(a => a.AuditDate)
+            .Select(a => new
+            {
+                a.AuditId,
+                a.AuditDate,
+                RoomCode = a.Room != null ? a.Room.RoomCode : "",
+                RoomName = a.Room != null ? a.Room.RoomName : "",
+                Counts = a.InventoryAuditCounts.Select(c => new
+                {
+                    c.ComponentId,
+                    ComponentCode = c.Component.ShortCode ?? c.Component.ComponentCode,
+                    c.Component.ComponentName,
+                    c.Component.TrackingType,
+                    c.SystemQuantity,
+                    c.CountedQuantity,
+                }).ToList(),
+                Extras = a.InventoryAuditExtras
+                    .Where(e => e.ComponentId != null)
+                    .Select(e => new
+                    {
+                        ComponentId = e.ComponentId!.Value,
+                        ComponentCode = e.Component!.ShortCode ?? e.Component.ComponentCode,
+                        e.Component.ComponentName,
+                        e.Component.TrackingType,
+                    }).ToList(),
+            })
+            .ToListAsync(ct);
+
+        var allComponentIds = audits
+            .SelectMany(a => a.Counts.Select(c => c.ComponentId).Concat(a.Extras.Select(e => e.ComponentId)))
+            .Distinct()
+            .ToList();
+        var prices = await LastUnitPricesAsync(allComponentIds, ct);
+
+        var rounds = new List<AnnualAuditRoundResponse>();
+        var discrepancyMap = new Dictionary<Guid, AnnualAuditDiscrepancyComponentResponse>();
+        int totalCheckedLines = 0;
+        int matchedLines = 0;
+        decimal totalAuditedValue = 0m;
+        decimal totalDiscrepancyValue = 0m;
+
+        for (var i = 0; i < audits.Count; i++)
+        {
+            var audit = audits[i];
+            var vnDate = audit.AuditDate.AddHours(7);
+            int roundChecked = audit.Counts.Count;
+            int roundMatched = 0;
+            decimal roundAuditedVal = 0m;
+            decimal roundDiscVal = 0m;
+            var roundMismatchedComps = new HashSet<Guid>();
+
+            foreach (var c in audit.Counts)
+            {
+                var unitPrice = prices.GetValueOrDefault(c.ComponentId);
+                roundAuditedVal += c.SystemQuantity * unitPrice;
+
+                var diff = c.CountedQuantity - c.SystemQuantity;
+                if (diff == 0)
+                {
+                    roundMatched++;
+                    continue;
+                }
+
+                var absQty = Math.Abs(diff);
+                var lineDiscVal = absQty * unitPrice;
+                roundDiscVal += lineDiscVal;
+
+                if (!discrepancyMap.TryGetValue(c.ComponentId, out var entry))
+                {
+                    entry = new AnnualAuditDiscrepancyComponentResponse
+                    {
+                        ComponentId = c.ComponentId,
+                        ComponentCode = c.ComponentCode,
+                        ComponentName = c.ComponentName,
+                        TrackingType = c.TrackingType,
+                    };
+                    discrepancyMap[c.ComponentId] = entry;
+                }
+
+                if (roundMismatchedComps.Add(c.ComponentId))
+                    entry.MismatchCount++;
+
+                if (diff < 0) entry.TotalShortageQty += absQty;
+                else entry.TotalSurplusQty += absQty;
+
+                entry.TotalDiscrepancyValue += lineDiscVal;
+            }
+
+            foreach (var extraGroup in audit.Extras.GroupBy(e => e.ComponentId))
+            {
+                var first = extraGroup.First();
+                var qty = extraGroup.Count();
+                var unitPrice = prices.GetValueOrDefault(first.ComponentId);
+                var extraVal = qty * unitPrice;
+                roundDiscVal += extraVal;
+
+                if (!discrepancyMap.TryGetValue(first.ComponentId, out var entry))
+                {
+                    entry = new AnnualAuditDiscrepancyComponentResponse
+                    {
+                        ComponentId = first.ComponentId,
+                        ComponentCode = first.ComponentCode,
+                        ComponentName = first.ComponentName,
+                        TrackingType = first.TrackingType,
+                    };
+                    discrepancyMap[first.ComponentId] = entry;
+                }
+
+                if (roundMismatchedComps.Add(first.ComponentId))
+                    entry.MismatchCount++;
+
+                entry.TotalSurplusQty += qty;
+                entry.TotalDiscrepancyValue += extraVal;
+            }
+
+            totalCheckedLines += roundChecked;
+            matchedLines += roundMatched;
+            totalAuditedValue += roundAuditedVal;
+            totalDiscrepancyValue += roundDiscVal;
+
+            rounds.Add(new AnnualAuditRoundResponse
+            {
+                AuditId = audit.AuditId,
+                AuditDate = audit.AuditDate,
+                RoomCode = audit.RoomCode,
+                RoomName = audit.RoomName,
+                Label = string.IsNullOrEmpty(audit.RoomCode)
+                    ? $"Đợt {i + 1} ({vnDate:dd/MM})"
+                    : $"{audit.RoomCode} ({vnDate:dd/MM})",
+                TotalChecked = roundChecked,
+                MatchedCount = roundMatched,
+                AccuracyPct = roundChecked > 0 ? Math.Round(roundMatched * 100m / roundChecked, 1) : 0m,
+                DiscrepancyValue = roundDiscVal,
+            });
+        }
+
+        // Lost value in the year excluding recovered items (whose status returned to Available)
+        var lostTxQuery = _uow.Repository<InventoryTransaction>().QueryNoTracking()
+            .Where(t => t.CreatedAt >= fromUtc
+                        && t.CreatedAt < toExclusiveUtc
+                        && t.Type == InventoryTransactionTypes.Retire
+                        && t.ItemId != null
+                        && t.Item!.Status == ComponentItemStatuses.Lost);
+        if (roomId.HasValue)
+            lostTxQuery = lostTxQuery.Where(t => t.CabinetId != null && t.Cabinet!.RoomId == roomId.Value);
+
+        var lostUnits = await lostTxQuery
+            .Select(t => new { t.ItemId, Price = t.Item!.PurchasePrice ?? 0m })
+            .Distinct()
+            .ToListAsync(ct);
+        var lostValue = lostUnits.Sum(u => u.Price);
+
+        var stockValueBaseline = (await BuildStockValueAsync(roomId, ct)).TotalValue;
+
+        var completedAudits = audits.Count;
+        var accuracyPct = totalCheckedLines > 0 ? Math.Round(matchedLines * 100m / totalCheckedLines, 1) : 0m;
+        var discrepancyValuePct = totalAuditedValue > 0 ? Math.Round(totalDiscrepancyValue * 100m / totalAuditedValue, 2) : 0m;
+        var lossRatePct = stockValueBaseline > 0 ? Math.Round(lostValue * 100m / stockValueBaseline, 2) : 0m;
+        var scheduleCompliancePct = plannedAudits > 0 ? Math.Round(completedAudits * 100m / plannedAudits, 1) : 0m;
+
+        var accuracyPassed = completedAudits > 0 && accuracyPct >= targetAccuracyPct;
+        var discrepancyPassed = completedAudits > 0 && discrepancyValuePct <= maxDiscrepancyPct;
+        var lossRatePassed = lossRatePct <= maxLossRatePct;
+        var schedulePassed = completedAudits >= plannedAudits;
+
+        var failedCount = (!accuracyPassed ? 1 : 0)
+            + (!discrepancyPassed ? 1 : 0)
+            + (!lossRatePassed ? 1 : 0)
+            + (!schedulePassed ? 1 : 0);
+
+        var conclusion = (failedCount >= 2 || !lossRatePassed)
+            ? "Failed"
+            : failedCount == 1
+                ? "NeedsImprovement"
+                : "Good";
+
+        return new AnnualAuditReportResponse
+        {
+            Year = safeYear,
+            RoomId = roomId,
+            Conclusion = conclusion,
+            FailedCount = failedCount,
+            Thresholds = new AnnualAuditThresholdsResponse
+            {
+                TargetAccuracyPct = targetAccuracyPct,
+                MaxDiscrepancyValuePct = maxDiscrepancyPct,
+                MaxLossRatePct = maxLossRatePct,
+                PlannedAuditsPerYear = plannedAudits,
+            },
+            AccuracyPct = accuracyPct,
+            MatchedLines = matchedLines,
+            TotalCheckedLines = totalCheckedLines,
+            AccuracyPassed = accuracyPassed,
+            DiscrepancyValue = totalDiscrepancyValue,
+            TotalAuditedValue = totalAuditedValue,
+            DiscrepancyValuePct = discrepancyValuePct,
+            DiscrepancyPassed = discrepancyPassed,
+            LostValue = lostValue,
+            StockValueBaseline = stockValueBaseline,
+            LossRatePct = lossRatePct,
+            LossRatePassed = lossRatePassed,
+            CompletedAudits = completedAudits,
+            PlannedAudits = plannedAudits,
+            ScheduleCompliancePct = scheduleCompliancePct,
+            SchedulePassed = schedulePassed,
+            Rounds = rounds,
+            TopDiscrepancies = discrepancyMap.Values
+                .OrderByDescending(d => d.MismatchCount)
+                .ThenByDescending(d => d.TotalDiscrepancyValue)
+                .Take(10)
+                .ToList(),
+        };
     }
 
     private static DateTime OverdueBefore(DateTime now) => now.AddDays(-1);
