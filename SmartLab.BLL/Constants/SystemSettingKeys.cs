@@ -32,16 +32,4 @@ public static class SystemSettingKeys
 
     /// <summary>Days a Lost item must wait before a stock disposal can be created (0 or more; 7 when missing).</summary>
     public const string LostDisposalWaitDays = "LOST_DISPOSAL_WAIT_DAYS";
-
-    /// <summary>Minimum inventory audit line accuracy percentage to pass annual evaluation (1-100; 95 when missing).</summary>
-    public const string AuditTargetAccuracyPct = "AUDIT_TARGET_ACCURACY_PCT";
-
-    /// <summary>Maximum allowed absolute discrepancy value percentage of audited value (0-100; 2 when missing).</summary>
-    public const string AuditMaxDiscrepancyValuePct = "AUDIT_MAX_DISCREPANCY_VALUE_PCT";
-
-    /// <summary>Maximum allowed annual net loss percentage of stock value (0-100; 1 when missing).</summary>
-    public const string AuditMaxLossRatePct = "AUDIT_MAX_LOSS_RATE_PCT";
-
-    /// <summary>Planned number of inventory audit rounds per year (1-50; 4 when missing).</summary>
-    public const string AuditPlannedPerYear = "AUDIT_PLANNED_PER_YEAR";
 }
