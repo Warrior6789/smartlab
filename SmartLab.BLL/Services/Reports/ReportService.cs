@@ -571,7 +571,9 @@ public class ReportService : IReportService
                 BorrowRequestId = r.BorrowRequestId,
                 RequestCode = r.RequestCode,
                 RequesterName = r.Requester.FullName,
-                RequesterUsername = r.Requester.Username,
+                RequesterUsername = r.Requester.StudentProfile != null
+                    ? r.Requester.StudentProfile.StudentCode
+                    : r.Requester.Username,
                 ClassCode = r.Class != null ? r.Class.ClassCode : null,
                 ProjectTitle = r.Project != null ? r.Project.Title : null,
                 RoomCode = r.Room.RoomCode,

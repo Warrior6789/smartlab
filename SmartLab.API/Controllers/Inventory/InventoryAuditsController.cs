@@ -148,4 +148,13 @@ public class InventoryAuditsController : ControllerBase
         var file = await _inventoryAuditService.ExportAuditAsync(id, ct);
         return File(file.Content, file.ContentType, file.FileName);
     }
+
+    /// <summary>Tra nhanh mã linh kiện thừa ngay lúc đang kiểm kê (phát hiện đang mượn / nhầm tủ / thất lạc).</summary>
+    [HttpGet("{id:guid}/lookup-extra")]
+    [ProducesResponseType(typeof(ApiResponse<AuditExtraResponse>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> LookupExtra(Guid id, [FromQuery] string itemCode, CancellationToken ct)
+    {
+        var info = await _inventoryAuditService.LookupExtraAsync(id, itemCode ?? string.Empty, ct);
+        return Ok(ApiResponse<AuditExtraResponse>.Ok(info));
+    }
 }

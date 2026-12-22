@@ -40,4 +40,7 @@ public interface IInventoryAuditService
 
     /// <summary>Exports an audit checklist or report to Excel.</summary>
     Task<ExportFileResponse> ExportAuditAsync(Guid auditId, CancellationToken ct = default);
+
+    /// <summary>Looks up a single extra item code while counting (InProgress) to surface Borrowed/OtherCabinet/Lost hints immediately.</summary>
+    Task<AuditExtraResponse> LookupExtraAsync(Guid auditId, string itemCode, CancellationToken ct = default);
 }

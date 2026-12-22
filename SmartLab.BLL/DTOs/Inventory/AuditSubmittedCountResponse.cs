@@ -6,6 +6,7 @@ public class AuditSubmittedCountResponse
     public Guid ComponentId { get; set; }
     public string ComponentCode { get; set; } = string.Empty;
     public string ComponentName { get; set; } = string.Empty;
+    public string Unit { get; set; } = string.Empty;
 
     /// <summary>Stock the system held when the count was submitted.</summary>
     public int SystemQuantity { get; set; }
@@ -14,4 +15,7 @@ public class AuditSubmittedCountResponse
 
     /// <summary>CountedQuantity - SystemQuantity: negative = missing, positive = more than recorded.</summary>
     public int Difference { get; set; }
+
+    public decimal? UnitPrice { get; set; }
+    public decimal? DifferenceValue { get; set; }
 }

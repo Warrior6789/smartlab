@@ -18,4 +18,7 @@ public class StockDisposalResponse
     public DateTime? ReviewedAt { get; set; }
     public string? ReviewNote { get; set; }
     public int ItemCount { get; set; }
+    public int TotalQuantity { get; set; }
+    public decimal? TotalValue { get; set; }
+    public string? ComponentSummary { get; set; }
 }

@@ -26,3 +26,11 @@ public class InventoryTransactionResponse
     public string CreatedByName { get; set; } = string.Empty;
     public DateTime CreatedAt { get; set; }
 }
+
+public class InventoryTransactionSummaryResponse
+{
+    public int TotalTransactions { get; set; }
+    public int TotalIncrease { get; set; }
+    public int TotalDecrease { get; set; }
+    public int NetChange { get; set; }
+}

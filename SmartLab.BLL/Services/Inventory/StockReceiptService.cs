@@ -94,6 +94,7 @@ public class StockReceiptService : IStockReceiptService
                 CreatedBy = r.CreatedBy,
                 CreatedByName = r.CreatedByNavigation.FullName,
                 LineCount = r.StockReceiptItems.Count,
+                TotalQuantity = r.StockReceiptItems.Sum(i => i.Quantity),
             });
 
         return PagedResult<StockReceiptResponse>.CreateAsync(result, paging, ct);
@@ -117,6 +118,7 @@ public class StockReceiptService : IStockReceiptService
                        CreatedBy = r.CreatedBy,
                        CreatedByName = r.CreatedByNavigation.FullName,
                        LineCount = r.StockReceiptItems.Count,
+                       TotalQuantity = r.StockReceiptItems.Sum(i => i.Quantity),
                        Note = r.Note,
                        CancelledAt = r.CancelledAt,
                        CancelledBy = r.CancelledBy,

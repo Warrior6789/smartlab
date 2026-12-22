@@ -21,4 +21,5 @@ public class StockReceiptResponse
     public Guid CreatedBy { get; set; }
     public string CreatedByName { get; set; } = string.Empty;
     public int LineCount { get; set; }
+    public int TotalQuantity { get; set; }
 }

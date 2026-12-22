@@ -87,7 +87,7 @@ public class InventoryAuditService : IInventoryAuditService
                 ReviewNote = a.ReviewNote,
                 DifferenceCount = a.Status == InventoryAuditStatuses.Completed
                     ? a.InventoryTransactions.Count
-                    : a.InventoryAuditCounts.Count(c => c.CountedQuantity != c.SystemQuantity) + a.Items.Count,
+                    : a.InventoryAuditCounts.Count(c => c.CountedQuantity != c.SystemQuantity && c.Component.TrackingType == ComponentTrackingTypes.Consumable) + a.Items.Count,
             });
 
         var page = await PagedResult<InventoryAuditResponse>.CreateAsync(result, paging, ct);
@@ -130,7 +130,7 @@ public class InventoryAuditService : IInventoryAuditService
                             ReviewNote = a.ReviewNote,
                             DifferenceCount = a.Status == InventoryAuditStatuses.Completed
                                 ? a.InventoryTransactions.Count
-                                : a.InventoryAuditCounts.Count(c => c.CountedQuantity != c.SystemQuantity) + a.Items.Count,
+                                : a.InventoryAuditCounts.Count(c => c.CountedQuantity != c.SystemQuantity && c.Component.TrackingType == ComponentTrackingTypes.Consumable) + a.Items.Count,
                         })
                         .FirstOrDefaultAsync(ct)
                     ?? throw new NotFoundException("Không tìm thấy phiên kiểm kê");
@@ -204,7 +204,7 @@ public class InventoryAuditService : IInventoryAuditService
                 .FirstAsync(ct);
             audit.Draft = InventoryAuditDraftMappings.FromJson(draft.Draft, draft.DraftSavedAt);
         }
-        else if (audit.Status == InventoryAuditStatuses.Submitted)
+        else if (audit.Status == InventoryAuditStatuses.Submitted || audit.Status == InventoryAuditStatuses.Completed)
         {
             audit.SubmittedCounts = await _uow.Repository<InventoryAuditCount>().QueryNoTracking()
                 .Where(c => c.AuditId == auditId)
@@ -214,6 +214,7 @@ public class InventoryAuditService : IInventoryAuditService
                     ComponentId = c.ComponentId,
                     ComponentCode = c.Component.ShortCode ?? c.Component.ComponentCode,
                     ComponentName = c.Component.ComponentName,
+                    Unit = c.Component.Unit,
                     SystemQuantity = c.SystemQuantity,
                     CountedQuantity = c.CountedQuantity,
                     Difference = c.CountedQuantity - c.SystemQuantity,
@@ -232,6 +233,8 @@ public class InventoryAuditService : IInventoryAuditService
                     ComponentId = i.ComponentId,
                     ComponentCode = i.Component.ShortCode ?? i.Component.ComponentCode,
                     ComponentName = i.Component.ComponentName,
+                    Unit = i.Component.Unit,
+                    UnitPrice = i.PurchasePrice ?? (i.ReceiptItem != null ? (decimal?)i.ReceiptItem.UnitPrice : null),
                     Status = i.Status,
                 })
                 .ToListAsync(ct);
@@ -239,8 +242,10 @@ public class InventoryAuditService : IInventoryAuditService
             var includeTracked = audit.TrackingType == null || audit.TrackingType != ComponentTrackingTypes.Consumable;
             if (includeTracked)
             {
+                var missingIds = audit.MissingItems.Select(m => m.ItemId).ToList();
                 var itemQuery = _uow.Repository<ComponentItem>().QueryNoTracking()
-                    .Where(i => i.Status == ComponentItemStatuses.Available && i.Cabinet.RoomId == audit.RoomId);
+                    .Where(i => (i.Status == ComponentItemStatuses.Available || missingIds.Contains(i.ItemId))
+                                && i.Cabinet.RoomId == audit.RoomId);
                 if (audit.CabinetId.HasValue)
                     itemQuery = itemQuery.Where(i => i.CabinetId == audit.CabinetId.Value);
                 if (!string.IsNullOrEmpty(audit.TrackingType))
@@ -252,6 +257,7 @@ public class InventoryAuditService : IInventoryAuditService
                         i.ComponentId,
                         Code = i.Component.ShortCode ?? i.Component.ComponentCode,
                         i.Component.ComponentName,
+                        i.Component.Unit,
                     })
                     .OrderBy(g => g.Key.Code)
                     .Select(g => new
@@ -259,6 +265,7 @@ public class InventoryAuditService : IInventoryAuditService
                         g.Key.ComponentId,
                         g.Key.Code,
                         g.Key.ComponentName,
+                        g.Key.Unit,
                         SystemQuantity = g.Count(),
                     })
                     .ToListAsync(ct);
@@ -267,8 +274,10 @@ public class InventoryAuditService : IInventoryAuditService
                     .GroupBy(m => m.ComponentId)
                     .ToDictionary(g => g.Key, g => g.Count());
 
+                var existingIds = audit.SubmittedCounts.Select(s => s.ComponentId).ToHashSet();
                 foreach (var group in trackedGroups)
                 {
+                    if (existingIds.Contains(group.ComponentId)) continue;
                     var missing = missingByComponent.GetValueOrDefault(group.ComponentId);
                     var counted = Math.Max(0, group.SystemQuantity - missing);
                     audit.SubmittedCounts.Add(new AuditSubmittedCountResponse
@@ -276,14 +285,52 @@ public class InventoryAuditService : IInventoryAuditService
                         ComponentId = group.ComponentId,
                         ComponentCode = group.Code,
                         ComponentName = group.ComponentName,
+                        Unit = group.Unit,
                         SystemQuantity = group.SystemQuantity,
                         CountedQuantity = counted,
                         Difference = counted - group.SystemQuantity,
                     });
                 }
             }
+
+            if (audit.SubmittedCounts.Count > 0)
+            {
+                var compIds = audit.SubmittedCounts.Select(s => s.ComponentId).Distinct().ToList();
+                var receiptPrices = await _uow.Repository<StockReceiptItem>().QueryNoTracking()
+                    .Where(ri => compIds.Contains(ri.ComponentId) && ri.Receipt.Status == StockReceiptStatuses.Completed)
+                    .OrderByDescending(ri => ri.Receipt.ReceivedAt)
+                    .Select(ri => new { ri.ComponentId, ri.UnitPrice })
+                    .ToListAsync(ct);
+                var priceByComp = new Dictionary<Guid, decimal>();
+                foreach (var rp in receiptPrices)
+                    priceByComp.TryAdd(rp.ComponentId, rp.UnitPrice);
+
+                var missingByCompPrices = audit.MissingItems
+                    .GroupBy(m => m.ComponentId)
+                    .ToDictionary(g => g.Key, g => g.ToList());
+
+                foreach (var sc in audit.SubmittedCounts)
+                {
+                    if (missingByCompPrices.TryGetValue(sc.ComponentId, out var missingList) && missingList.Count > 0)
+                    {
+                        var knownPrices = missingList.Where(m => m.UnitPrice.HasValue).Select(m => m.UnitPrice!.Value).ToList();
+                        sc.UnitPrice = knownPrices.Count > 0
+                            ? knownPrices[0]
+                            : (priceByComp.TryGetValue(sc.ComponentId, out var p) ? p : (decimal?)null);
+                        sc.DifferenceValue = knownPrices.Count > 0
+                            ? -knownPrices.Sum()
+                            : (sc.UnitPrice.HasValue ? sc.Difference * sc.UnitPrice.Value : (decimal?)null);
+                    }
+                    else
+                    {
+                        sc.UnitPrice = priceByComp.TryGetValue(sc.ComponentId, out var p) ? p : (decimal?)null;
+                        sc.DifferenceValue = sc.UnitPrice.HasValue ? sc.Difference * sc.UnitPrice.Value : (decimal?)null;
+                    }
+                }
+            }
         }
-        else
+
+        if (audit.Status != InventoryAuditStatuses.InProgress && audit.Status != InventoryAuditStatuses.Submitted)
         {
             audit.Differences = await InventoryTransactionService.ToResponses(
                     _uow.Repository<InventoryTransaction>().QueryNoTracking()
@@ -522,6 +569,39 @@ public class InventoryAuditService : IInventoryAuditService
             }
         }
 
+        var includeTrackedSnapshot = audit.TrackingType == null || audit.TrackingType != ComponentTrackingTypes.Consumable;
+        if (includeTrackedSnapshot)
+        {
+            var itemQuery = _uow.Repository<ComponentItem>().QueryNoTracking()
+                .Where(i => i.Status == ComponentItemStatuses.Available && i.Cabinet.RoomId == audit.RoomId);
+            if (audit.CabinetId.HasValue)
+                itemQuery = itemQuery.Where(i => i.CabinetId == audit.CabinetId.Value);
+            if (!string.IsNullOrEmpty(audit.TrackingType))
+                itemQuery = itemQuery.Where(i => i.Component.TrackingType == audit.TrackingType);
+
+            var trackedGroups = await itemQuery
+                .GroupBy(i => i.ComponentId)
+                .Select(g => new { ComponentId = g.Key, SystemQuantity = g.Count() })
+                .ToListAsync(ct);
+
+            var missingByComp = tracked.Items
+                .GroupBy(i => i.ComponentId)
+                .ToDictionary(g => g.Key, g => g.Count());
+
+            var alreadyAdded = tracked.InventoryAuditCounts.Select(c => c.ComponentId).ToHashSet();
+            foreach (var group in trackedGroups)
+            {
+                if (alreadyAdded.Contains(group.ComponentId)) continue;
+                var missing = missingByComp.GetValueOrDefault(group.ComponentId);
+                tracked.InventoryAuditCounts.Add(new InventoryAuditCount
+                {
+                    ComponentId = group.ComponentId,
+                    SystemQuantity = group.SystemQuantity,
+                    CountedQuantity = Math.Max(0, group.SystemQuantity - missing),
+                });
+            }
+        }
+
         await _auditLogger.AddAsync(AuditActions.SubmitAudit, nameof(InventoryAudit), auditId.ToString(),
             newValue: new { Note = string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim() }, ct: ct);
         await _uow.SaveChangesAsync(ct);
@@ -724,8 +804,24 @@ public class InventoryAuditService : IInventoryAuditService
                 RoomCode = i.Cabinet.Room.RoomCode,
                 Loan = i.BorrowItems
                     .Where(b => b.Status == BorrowItemStatuses.Issued)
-                    .Select(b => new { b.BorrowRequestId, b.BorrowRequest.RequestCode })
+                    .Select(b => new
+                    {
+                        b.BorrowRequestId,
+                        b.BorrowRequest.RequestCode,
+                        Slip = b.BorrowReturnSlipItems
+                            .Where(s => s.ReturnSlip.Status == "Pending" || s.ReturnSlip.Status == "Approved")
+                            .OrderByDescending(s => s.ReturnSlip.CreatedAt)
+                            .Select(s => new { s.ReturnSlipId, s.ReturnSlip.SlipCode })
+                            .FirstOrDefault(),
+                    })
                     .FirstOrDefault(),
+                DisposalReason = i.Status == ComponentItemStatuses.Retired
+                    ? i.StockDisposalItems
+                        .Where(sdi => sdi.Disposal.Status == StockDisposalStatuses.Completed)
+                        .OrderByDescending(sdi => sdi.Disposal.CreatedAt)
+                        .Select(sdi => sdi.Disposal.Reason)
+                        .FirstOrDefault()
+                    : null,
             })
             .ToListAsync(ct);
         var unitByCode = units.ToDictionary(u => u.ItemCode, StringComparer.OrdinalIgnoreCase);
@@ -776,7 +872,10 @@ public class InventoryAuditService : IInventoryAuditService
                     response.SameLab = unit.RoomId == roomId;
                     response.BorrowRequestId = unit.Loan?.BorrowRequestId;
                     response.BorrowRequestCode = unit.Loan?.RequestCode;
+                    response.ReturnSlipId = unit.Loan?.Slip?.ReturnSlipId;
+                    response.ReturnSlipCode = unit.Loan?.Slip?.SlipCode;
                     response.Resolution = ExtraResolution(unit.Status, cabinetId.HasValue ? unit.CabinetId == cabinetId.Value : unit.RoomId == roomId);
+                    response.RetiredDueToDamage = response.Resolution == "Retired" && IsDamageDisposalReason(unit.DisposalReason);
                 }
             }
 
@@ -788,10 +887,19 @@ public class InventoryAuditService : IInventoryAuditService
         return result;
     }
 
+    private static bool IsDamageDisposalReason(string? reason)
+    {
+        if (string.IsNullOrWhiteSpace(reason)) return false;
+        var lower = reason.ToLowerInvariant();
+        if (lower.Contains("mất") || lower.Contains("thiếu")) return false;
+        return lower.Contains("hư") || lower.Contains("hỏng") || lower.Contains("cháy");
+    }
+
     private static bool IsExtraUnresolved(AuditExtraResponse extra) =>
         extra.Resolution switch
         {
             "NoLabel" or "Unknown" => !extra.ReceiptId.HasValue,
+            "Retired" => !extra.RetiredDueToDamage && !extra.ReceiptId.HasValue,
             "Lost" or "Borrowed" => true,
             _ => false,
         };
@@ -807,22 +915,56 @@ public class InventoryAuditService : IInventoryAuditService
             return new Dictionary<Guid, int>();
 
         var codes = extras.Where(e => e.ItemCode != null).Select(e => e.ItemCode!).Distinct().ToList();
-        var statusByCode = codes.Count == 0
-            ? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        var items = codes.Count == 0
+            ? new Dictionary<string, (Guid ItemId, string Status)>(StringComparer.OrdinalIgnoreCase)
             : (await _uow.Repository<ComponentItem>().QueryNoTracking()
                     .Where(i => codes.Contains(i.ItemCode))
-                    .Select(i => new { i.ItemCode, i.Status })
+                    .Select(i => new { i.ItemCode, i.ItemId, i.Status })
                     .ToListAsync(ct))
-                .ToDictionary(i => i.ItemCode, i => i.Status, StringComparer.OrdinalIgnoreCase);
+                .ToDictionary(i => i.ItemCode, i => (i.ItemId, i.Status), StringComparer.OrdinalIgnoreCase);
+
+        var retiredItemIds = items.Values
+            .Where(v => v.Status == ComponentItemStatuses.Retired)
+            .Select(v => v.ItemId)
+            .Distinct()
+            .ToList();
+
+        var damagedRetiredIds = new HashSet<Guid>();
+        if (retiredItemIds.Count > 0)
+        {
+            var disposalReasons = await _uow.Repository<StockDisposalItem>().QueryNoTracking()
+                .Where(di => di.ItemId != null && retiredItemIds.Contains(di.ItemId.Value) && di.Disposal.Status == StockDisposalStatuses.Completed)
+                .OrderByDescending(di => di.Disposal.CreatedAt)
+                .Select(di => new { ItemId = di.ItemId!.Value, di.Disposal.Reason })
+                .ToListAsync(ct);
+
+            var latestReasonByItem = new Dictionary<Guid, string?>();
+            foreach (var dr in disposalReasons)
+                latestReasonByItem.TryAdd(dr.ItemId, dr.Reason);
+
+            foreach (var (itemId, reason) in latestReasonByItem)
+            {
+                if (IsDamageDisposalReason(reason))
+                    damagedRetiredIds.Add(itemId);
+            }
+        }
 
         var counts = new Dictionary<Guid, int>();
         foreach (var extra in extras)
         {
-            var unresolved = extra.ItemCode == null
-                ? !extra.ReceiptId.HasValue
-                : !statusByCode.TryGetValue(extra.ItemCode, out var itemStatus)
-                    ? !extra.ReceiptId.HasValue
-                    : itemStatus == ComponentItemStatuses.Lost || itemStatus == ComponentItemStatuses.Borrowed;
+            bool unresolved;
+            if (extra.ItemCode == null || !items.TryGetValue(extra.ItemCode, out var info))
+            {
+                unresolved = !extra.ReceiptId.HasValue;
+            }
+            else if (info.Status == ComponentItemStatuses.Retired)
+            {
+                unresolved = !damagedRetiredIds.Contains(info.ItemId) && !extra.ReceiptId.HasValue;
+            }
+            else
+            {
+                unresolved = info.Status == ComponentItemStatuses.Lost || info.Status == ComponentItemStatuses.Borrowed;
+            }
 
             if (unresolved)
                 counts[extra.AuditId] = counts.GetValueOrDefault(extra.AuditId) + 1;
@@ -903,7 +1045,9 @@ public class InventoryAuditService : IInventoryAuditService
     private async Task ApplyConsumableCountsAsync(Guid auditId, Guid roomId, Guid? cabinetId, Guid userId, DateTime now, CancellationToken ct)
     {
         var counts = await _uow.Repository<InventoryAuditCount>().QueryNoTracking()
-            .Where(c => c.AuditId == auditId && c.CountedQuantity != c.SystemQuantity)
+            .Where(c => c.AuditId == auditId
+                        && c.CountedQuantity != c.SystemQuantity
+                        && c.Component.TrackingType == ComponentTrackingTypes.Consumable)
             .ToListAsync(ct);
 
         var stocks = _uow.Repository<ConsumableStock>();
@@ -1008,5 +1152,78 @@ public class InventoryAuditService : IInventoryAuditService
     {
         var audit = await GetAuditByIdAsync(auditId, ct);
         return SmartLab.BLL.Services.Reports.ExcelExport.BuildInventoryAudit(audit);
+    }
+
+    public async Task<AuditExtraResponse> LookupExtraAsync(Guid auditId, string itemCode, CancellationToken ct = default)
+    {
+        var audit = await _uow.Repository<InventoryAudit>().QueryNoTracking()
+                        .Where(a => a.AuditId == auditId)
+                        .Select(a => new { a.CabinetId, RoomId = a.RoomId ?? a.Cabinet!.RoomId })
+                        .FirstOrDefaultAsync(ct)
+                    ?? throw new NotFoundException("Không tìm thấy phiên kiểm kê");
+
+        var normalized = itemCode.Trim().ToUpperInvariant();
+        if (string.IsNullOrEmpty(normalized))
+            return new AuditExtraResponse { Resolution = "NoLabel" };
+
+        var unit = await _uow.Repository<ComponentItem>().QueryNoTracking()
+            .Where(i => i.ItemCode == normalized)
+            .Select(i => new
+            {
+                i.ItemId,
+                i.ItemCode,
+                i.SerialNumber,
+                i.Status,
+                i.ComponentId,
+                i.Component.ComponentName,
+                i.CabinetId,
+                i.Cabinet.CabinetCode,
+                i.Cabinet.RoomId,
+                RoomCode = i.Cabinet.Room.RoomCode,
+                Loan = i.BorrowItems
+                    .Where(b => b.Status == BorrowItemStatuses.Issued)
+                    .Select(b => new
+                    {
+                        b.BorrowRequestId,
+                        b.BorrowRequest.RequestCode,
+                        Slip = b.BorrowReturnSlipItems
+                            .Where(s => s.ReturnSlip.Status == "Pending" || s.ReturnSlip.Status == "Approved")
+                            .OrderByDescending(s => s.ReturnSlip.CreatedAt)
+                            .Select(s => new { s.ReturnSlipId, s.ReturnSlip.SlipCode })
+                            .FirstOrDefault(),
+                    })
+                    .FirstOrDefault(),
+                DisposalReason = i.Status == ComponentItemStatuses.Retired
+                    ? i.StockDisposalItems
+                        .Where(sdi => sdi.Disposal.Status == StockDisposalStatuses.Completed)
+                        .OrderByDescending(sdi => sdi.Disposal.CreatedAt)
+                        .Select(sdi => sdi.Disposal.Reason)
+                        .FirstOrDefault()
+                    : null,
+            })
+            .FirstOrDefaultAsync(ct);
+
+        if (unit == null)
+            return new AuditExtraResponse { ItemCode = normalized, Resolution = "Unknown" };
+
+        var resolution = ExtraResolution(unit.Status, audit.CabinetId.HasValue ? unit.CabinetId == audit.CabinetId.Value : unit.RoomId == audit.RoomId);
+        return new AuditExtraResponse
+        {
+            ItemCode = unit.ItemCode,
+            ItemId = unit.ItemId,
+            SerialNumber = unit.SerialNumber,
+            ComponentId = unit.ComponentId,
+            ComponentName = unit.ComponentName,
+            ItemCabinetId = unit.CabinetId,
+            ItemCabinetCode = unit.CabinetCode,
+            ItemRoomCode = unit.RoomCode,
+            SameLab = unit.RoomId == audit.RoomId,
+            BorrowRequestId = unit.Loan?.BorrowRequestId,
+            BorrowRequestCode = unit.Loan?.RequestCode,
+            ReturnSlipId = unit.Loan?.Slip?.ReturnSlipId,
+            ReturnSlipCode = unit.Loan?.Slip?.SlipCode,
+            Resolution = resolution,
+            RetiredDueToDamage = resolution == "Retired" && IsDamageDisposalReason(unit.DisposalReason),
+        };
     }
 }

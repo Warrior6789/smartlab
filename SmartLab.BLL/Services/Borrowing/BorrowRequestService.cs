@@ -165,6 +165,8 @@ public class BorrowRequestService : IBorrowRequestService
                        DueDate = r.DueDate,
                        ReturnedAt = r.ReturnedAt,
                        ItemCount = r.BorrowItems.Select(i => i.ComponentId).Distinct().Count(),
+                       HasLostItems = r.BorrowItems.Any(i => i.Status == BorrowItemStatuses.Lost),
+                       AllItemsLost = r.BorrowItems.Any() && r.BorrowItems.All(i => i.Status == BorrowItemStatuses.Lost),
                        Purpose = r.Purpose,
                        IsSupplementary = r.Purpose != null && r.Purpose.StartsWith(BorrowPurposes.SupplementaryPrefix),
                        RejectReason = r.RejectReason,
@@ -757,9 +759,16 @@ public class BorrowRequestService : IBorrowRequestService
 
         await using var tx = await _uow.BeginTransactionAsync(ct);
 
-        await LockRequestAsync(borrowRequestId, BorrowedStatuses, "Chỉ chốt mất cho đơn đang mượn hoặc quá hạn", ct);
+        await LockRequestAsync(borrowRequestId, BorrowedStatuses, "Chỉ chốt mất cho đơn quá hạn", ct);
         var header = await GetHeaderAsync(borrowRequestId, ct);
         await EnsurePickupStaffAsync(header.RoomId, ct);
+
+        var overdueBefore = OverdueBefore();
+        var isOverdue = await _uow.Repository<BorrowRequest>().QueryNoTracking()
+            .AnyAsync(r => r.BorrowRequestId == borrowRequestId
+                           && (r.Status == BorrowRequestStatuses.Overdue || r.DueDate < overdueBefore), ct);
+        if (!isOverdue)
+            throw new ConflictException("Chỉ chốt mất cho đơn đã quá hạn trả");
 
         var issuedLines = await _uow.Repository<BorrowItem>().Query()
             .Include(i => i.Component)
@@ -1438,6 +1447,8 @@ public class BorrowRequestService : IBorrowRequestService
                 DueDate = r.DueDate,
                 ReturnedAt = r.ReturnedAt,
                 ItemCount = r.BorrowItems.Select(i => i.ComponentId).Distinct().Count(),
+                HasLostItems = r.BorrowItems.Any(i => i.Status == BorrowItemStatuses.Lost),
+                AllItemsLost = r.BorrowItems.Any() && r.BorrowItems.All(i => i.Status == BorrowItemStatuses.Lost),
             });
 
         return PagedResult<BorrowRequestResponse>.CreateAsync(result, paging, ct);

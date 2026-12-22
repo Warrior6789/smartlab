@@ -6,13 +6,13 @@ using SmartLab.BLL.Interfaces.Borrowing;
 namespace SmartLab.BLL.Services.Borrowing;
 
 /// <summary>
-/// Background loop: one minute after startup, then every 30 minutes, asks <see cref="IBorrowReminderService"/> to run
+/// Background loop: one minute after startup, then every 60 minutes, asks <see cref="IBorrowReminderService"/> to run
 /// today's reminders (it runs them only once per day). Errors are logged and the loop keeps going.
 /// </summary>
 public class BorrowReminderWorker : BackgroundService
 {
     private static readonly TimeSpan FirstDelay = TimeSpan.FromMinutes(1);
-    private static readonly TimeSpan Interval = TimeSpan.FromMinutes(30);
+    private static readonly TimeSpan Interval = TimeSpan.FromMinutes(60);
 
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<BorrowReminderWorker> _logger;

@@ -29,4 +29,7 @@ public static class SystemSettingKeys
 
     /// <summary>max_students of a new class when the request leaves it empty (1 to the limit; 30 when missing).</summary>
     public const string ClassDefaultMaxStudents = "CLASS_DEFAULT_MAX_STUDENTS";
+
+    /// <summary>Days a Lost item must wait before a stock disposal can be created (0 or more; 7 when missing).</summary>
+    public const string LostDisposalWaitDays = "LOST_DISPOSAL_WAIT_DAYS";
 }

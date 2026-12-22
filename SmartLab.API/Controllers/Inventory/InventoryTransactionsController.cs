@@ -30,4 +30,15 @@ public class InventoryTransactionsController : ControllerBase
         var result = await _inventoryTransactionService.GetTransactionsAsync(query, paging, ct);
         return Ok(ApiResponse<PagedResult<InventoryTransactionResponse>>.Ok(result));
     }
+
+    /// <summary>Tổng hợp số lượng giao dịch, tổng tăng/giảm và biến động ròng theo bộ lọc sổ kho hiện tại.</summary>
+    [HttpGet("summary")]
+    [Authorize(Policy = PermissionCodes.InventoryAuditApprove)]
+    [ProducesResponseType(typeof(ApiResponse<InventoryTransactionSummaryResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> GetSummary([FromQuery] InventoryTransactionQueryParams query, CancellationToken ct)
+    {
+        var result = await _inventoryTransactionService.GetSummaryAsync(query, ct);
+        return Ok(ApiResponse<InventoryTransactionSummaryResponse>.Ok(result));
+    }
 }

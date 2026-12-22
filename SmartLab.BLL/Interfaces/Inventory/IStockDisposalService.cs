@@ -23,4 +23,6 @@ public interface IStockDisposalService
         Guid disposalId, ReviewStockDisposalRequest request, CancellationToken ct = default);
 
     Task<ExportFileResponse> ExportDisposalAsync(Guid disposalId, CancellationToken ct = default);
+
+    Task<int> GetLostDisposalWaitDaysAsync(CancellationToken ct = default);
 }

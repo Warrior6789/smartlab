@@ -19,4 +19,7 @@ public class AuditLogQueryParams
 
     /// <summary>Vietnam calendar date (yyyy-MM-dd) of CreatedAt, inclusive.</summary>
     public DateTime? ToDate { get; set; }
+
+    public string? SortBy { get; set; }
+    public string? SortOrder { get; set; }
 }

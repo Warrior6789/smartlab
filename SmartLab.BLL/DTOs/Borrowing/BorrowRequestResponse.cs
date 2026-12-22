@@ -47,4 +47,8 @@ public class BorrowRequestResponse
     public DateTime? ReturnedAt { get; set; }
 
     public int ItemCount { get; set; }
+
+    public bool HasLostItems { get; set; }
+
+    public bool AllItemsLost { get; set; }
 }

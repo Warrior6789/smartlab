@@ -85,8 +85,18 @@ public class ComponentService : IComponentService
             components = components.Where(c => c.MinStock != null
                                             && (c.TrackingType == ComponentTrackingTypes.Consumable
                                                 ? c.ConsumableStocks.Sum(st => st.Quantity)
-                                                : c.ComponentItems.Count(i => i.Status != ComponentItemStatuses.Lost && i.Status != ComponentItemStatuses.Retired))
+                                                : c.ComponentItems.Count(i => i.Status != ComponentItemStatuses.Retired))
                                             < c.MinStock);
+        }
+
+        var filterRoomId = query.RoomId;
+        if (!filterRoomId.HasValue && query.ClassId.HasValue)
+        {
+            var classId = query.ClassId.Value;
+            filterRoomId = await _uow.Repository<Class>().QueryNoTracking()
+                .Where(cl => cl.ClassId == classId)
+                .Select(cl => cl.Course.RoomId)
+                .FirstOrDefaultAsync(ct);
         }
 
         var result = components
@@ -105,17 +115,20 @@ public class ComponentService : IComponentService
                 TrackingType = c.TrackingType,
                 Unit = c.Unit,
                 TotalQuantity = c.TrackingType == ComponentTrackingTypes.Consumable
-                    ? c.ConsumableStocks.Sum(st => st.Quantity)
-                    : c.ComponentItems.Count(i => i.Status != ComponentItemStatuses.Lost && i.Status != ComponentItemStatuses.Retired),
+                    ? c.ConsumableStocks.Where(st => !filterRoomId.HasValue || st.Cabinet.RoomId == filterRoomId.Value).Sum(st => st.Quantity)
+                    : c.ComponentItems.Count(i => (!filterRoomId.HasValue || i.Cabinet.RoomId == filterRoomId.Value) && i.Status != ComponentItemStatuses.Retired),
                 AvailableQuantity = c.TrackingType == ComponentTrackingTypes.Consumable
-                    ? c.ConsumableStocks.Sum(st => st.Quantity)
-                    : c.ComponentItems.Count(i => i.Status == ComponentItemStatuses.Available),
+                    ? c.ConsumableStocks.Where(st => !filterRoomId.HasValue || st.Cabinet.RoomId == filterRoomId.Value).Sum(st => st.Quantity)
+                    : c.ComponentItems.Count(i => (!filterRoomId.HasValue || i.Cabinet.RoomId == filterRoomId.Value) && i.Status == ComponentItemStatuses.Available),
                 BorrowedQuantity = c.TrackingType == ComponentTrackingTypes.Consumable
                     ? 0
-                    : c.ComponentItems.Count(i => i.Status == ComponentItemStatuses.Borrowed),
+                    : c.ComponentItems.Count(i => (!filterRoomId.HasValue || i.Cabinet.RoomId == filterRoomId.Value) && i.Status == ComponentItemStatuses.Borrowed),
                 DamagedQuantity = c.TrackingType == ComponentTrackingTypes.Consumable
                     ? 0
-                    : c.ComponentItems.Count(i => i.Status == ComponentItemStatuses.Damaged),
+                    : c.ComponentItems.Count(i => (!filterRoomId.HasValue || i.Cabinet.RoomId == filterRoomId.Value) && i.Status == ComponentItemStatuses.Damaged),
+                LostQuantity = c.TrackingType == ComponentTrackingTypes.Consumable
+                    ? 0
+                    : c.ComponentItems.Count(i => (!filterRoomId.HasValue || i.Cabinet.RoomId == filterRoomId.Value) && i.Status == ComponentItemStatuses.Lost),
                 MinStock = c.MinStock,
                 LatestUnitPrice = c.StockReceiptItems
                     .Where(i => i.Receipt.Status == StockReceiptStatuses.Completed && i.UnitPrice > 0)
@@ -129,7 +142,9 @@ public class ComponentService : IComponentService
         var page = await PagedResult<ComponentResponse>.CreateAsync(result, paging, ct);
         var componentIds = page.Items.Select(c => c.ComponentId).ToList();
 
-        var borrowable = await RoomStock.GetTotalAvailableAsync(_uow, componentIds, ct);
+        var borrowable = filterRoomId.HasValue
+            ? await RoomStock.GetAvailableAsync(_uow, filterRoomId.Value, componentIds, ct)
+            : await RoomStock.GetTotalAvailableAsync(_uow, componentIds, ct);
         foreach (var component in page.Items)
             component.BorrowableQuantity = borrowable.GetValueOrDefault(component.ComponentId);
 
@@ -162,7 +177,7 @@ public class ComponentService : IComponentService
                                 Unit = c.Unit,
                                 TotalQuantity = c.TrackingType == ComponentTrackingTypes.Consumable
                                     ? c.ConsumableStocks.Sum(st => st.Quantity)
-                                    : c.ComponentItems.Count(i => i.Status != ComponentItemStatuses.Lost && i.Status != ComponentItemStatuses.Retired),
+                                    : c.ComponentItems.Count(i => i.Status != ComponentItemStatuses.Retired),
                                 AvailableQuantity = c.TrackingType == ComponentTrackingTypes.Consumable
                                     ? c.ConsumableStocks.Sum(st => st.Quantity)
                                     : c.ComponentItems.Count(i => i.Status == ComponentItemStatuses.Available),
@@ -172,6 +187,9 @@ public class ComponentService : IComponentService
                                 DamagedQuantity = c.TrackingType == ComponentTrackingTypes.Consumable
                                     ? 0
                                     : c.ComponentItems.Count(i => i.Status == ComponentItemStatuses.Damaged),
+                                LostQuantity = c.TrackingType == ComponentTrackingTypes.Consumable
+                                    ? 0
+                                    : c.ComponentItems.Count(i => i.Status == ComponentItemStatuses.Lost),
                                 MinStock = c.MinStock,
                                 LatestUnitPrice = c.StockReceiptItems
                                     .Where(i => i.Receipt.Status == StockReceiptStatuses.Completed && i.UnitPrice > 0)
@@ -233,7 +251,6 @@ public class ComponentService : IComponentService
         {
             component.Stocks = await _uow.Repository<ComponentItem>().QueryNoTracking()
                 .Where(i => i.ComponentId == componentId
-                            && i.Status != ComponentItemStatuses.Lost
                             && i.Status != ComponentItemStatuses.Retired)
                 .GroupBy(i => new { i.CabinetId, i.Cabinet.CabinetCode, i.Cabinet.CabinetName, i.Cabinet.RoomId, i.Cabinet.Room.RoomCode, i.Cabinet.Room.RoomName })
                 .Select(g => new CabinetStockResponse

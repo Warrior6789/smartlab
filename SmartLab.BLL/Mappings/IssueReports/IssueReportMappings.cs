@@ -24,6 +24,7 @@ public static class IssueReportMappings
             ResolvedAt = report.ResolvedAt,
             ComponentItemId = report.ComponentItemId,
             ItemCode = item?.ItemCode,
+            ItemStatus = item?.Status,
             ComponentId = item?.ComponentId,
             ComponentCode = component?.ShortCode ?? component?.ComponentCode,
             ComponentName = component?.ComponentName,
@@ -53,6 +54,7 @@ public static class IssueReportMappings
             ResolvedAt = listItem.ResolvedAt,
             ComponentItemId = listItem.ComponentItemId,
             ItemCode = listItem.ItemCode,
+            ItemStatus = listItem.ItemStatus,
             ComponentId = listItem.ComponentId,
             ComponentCode = listItem.ComponentCode,
             ComponentName = listItem.ComponentName,
@@ -107,6 +109,9 @@ public static class IssueReportMappings
             RoomId = room?.RoomId,
             RoomCode = room?.RoomCode,
             RoomName = room?.RoomName,
+            EstimatedValue = item.PurchasePrice is > 0
+                ? item.PurchasePrice
+                : (item.ReceiptItem?.UnitPrice is > 0 ? item.ReceiptItem.UnitPrice : null),
         };
     }
 
@@ -132,6 +137,7 @@ public static class IssueReportMappings
             RequesterStudentCode = requester?.StudentProfile?.StudentCode,
             ClassId = request?.ClassId,
             ClassCode = @class?.ClassCode,
+            InstructorName = @class?.Instructor?.User?.FullName,
             RoomId = request?.RoomId,
             RoomCode = request?.Room?.RoomCode,
         };

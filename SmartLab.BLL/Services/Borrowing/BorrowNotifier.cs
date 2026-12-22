@@ -374,7 +374,22 @@ public class BorrowNotifier : IBorrowNotifier
             ItemsTable(stillOut, true) +
             $"<p>Hãy mang trả sớm tại <b>{Encode(info.RoomCode)} - {Encode(info.RoomName)}</b>.</p>";
 
-        await SendAsync(info, $"SmartLab - Đơn {info.RequestCode} đã quá hạn trả {daysOverdue} ngày", body);
+        var subject = $"SmartLab - Đơn {info.RequestCode} đã quá hạn trả {daysOverdue} ngày";
+        await SendAsync(info, subject, body);
+
+        // Thông báo cho cả các thành viên khác trong nhóm (vì cả nhóm cùng bị khóa mượn khi quá hạn)
+        var teammateUserIds = await _uow.Repository<BorrowRequest>().QueryNoTracking()
+            .Where(r => r.BorrowRequestId == borrowRequestId && r.Project != null)
+            .SelectMany(r => r.Project!.Team.TeamMembers
+                .Where(m => m.Status == "Accepted"
+                            && m.Student.User.IsActive
+                            && m.Student.UserId != info.UserId)
+                .Select(m => m.Student.UserId))
+            .Distinct()
+            .ToListAsync(CancellationToken.None);
+
+        foreach (var memberUserId in teammateUserIds)
+            await _notifications.SendAsync(memberUserId, subject, NotificationRefTypes.BorrowRequest, info.BorrowRequestId);
     }
 
     public async Task OverdueStaffAlertAsync(Guid borrowRequestId, int daysOverdue, CancellationToken ct = default)
