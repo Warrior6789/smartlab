@@ -312,7 +312,9 @@ CREATE TABLE consumable_stocks (
 
 CREATE TABLE inventory_audits (
     audit_id uuid NOT NULL DEFAULT (gen_random_uuid()),
-    cabinet_id uuid NOT NULL,
+    cabinet_id uuid,
+    room_id uuid,
+    tracking_type character varying(30),
     auditor_id uuid NOT NULL,
     audit_date timestamp with time zone NOT NULL DEFAULT (now()),
     status character varying(20) NOT NULL DEFAULT ('InProgress'::character varying),
@@ -326,6 +328,7 @@ CREATE TABLE inventory_audits (
     CONSTRAINT inventory_audits_pkey PRIMARY KEY (audit_id),
     CONSTRAINT inventory_audits_auditor_id_fkey FOREIGN KEY (auditor_id) REFERENCES users (user_id),
     CONSTRAINT inventory_audits_cabinet_id_fkey FOREIGN KEY (cabinet_id) REFERENCES storage_cabinets (cabinet_id),
+    CONSTRAINT inventory_audits_room_id_fkey FOREIGN KEY (room_id) REFERENCES lab_rooms (room_id),
     CONSTRAINT inventory_audits_reviewed_by_fkey FOREIGN KEY (reviewed_by) REFERENCES users (user_id)
 );
 COMMENT ON COLUMN inventory_audits.review_note IS 'Why the reviewer sent the count back (recount), or a note on approval';
@@ -384,11 +387,13 @@ CREATE TABLE inventory_audit_extras (
     audit_id uuid NOT NULL,
     item_code character varying(50),
     component_id uuid,
+    receipt_id uuid,
     note character varying(500),
     created_at timestamp with time zone NOT NULL DEFAULT (now()),
     CONSTRAINT inventory_audit_extras_pkey PRIMARY KEY (extra_id),
     CONSTRAINT inventory_audit_extras_audit_id_fkey FOREIGN KEY (audit_id) REFERENCES inventory_audits (audit_id) ON DELETE CASCADE,
-    CONSTRAINT inventory_audit_extras_component_id_fkey FOREIGN KEY (component_id) REFERENCES components (component_id)
+    CONSTRAINT inventory_audit_extras_component_id_fkey FOREIGN KEY (component_id) REFERENCES components (component_id),
+    CONSTRAINT inventory_audit_extras_receipt_id_fkey FOREIGN KEY (receipt_id) REFERENCES stock_receipts (receipt_id) ON DELETE SET NULL
 );
 
 
@@ -958,5 +963,57 @@ CREATE UNIQUE INDEX users_username_key ON users (username);
 
 
 CREATE INDEX ix_verification_codes_user_purpose ON verification_codes (user_id, purpose, created_at DESC);
+
+
+CREATE TABLE stock_disposals (
+    disposal_id uuid NOT NULL DEFAULT (gen_random_uuid()),
+    disposal_code character varying(30) NOT NULL,
+    room_id uuid NOT NULL,
+    reason text NOT NULL,
+    note text,
+    status character varying(20) NOT NULL DEFAULT ('Pending'::character varying),
+    created_by uuid NOT NULL,
+    created_at timestamp with time zone NOT NULL DEFAULT (now()),
+    reviewed_by uuid,
+    reviewed_at timestamp with time zone,
+    review_note text,
+    updated_at timestamp with time zone,
+    CONSTRAINT stock_disposals_pkey PRIMARY KEY (disposal_id),
+    CONSTRAINT stock_disposals_disposal_code_key UNIQUE (disposal_code),
+    CONSTRAINT stock_disposals_room_id_fkey FOREIGN KEY (room_id) REFERENCES lab_rooms (room_id),
+    CONSTRAINT stock_disposals_created_by_fkey FOREIGN KEY (created_by) REFERENCES users (user_id),
+    CONSTRAINT stock_disposals_reviewed_by_fkey FOREIGN KEY (reviewed_by) REFERENCES users (user_id)
+);
+
+
+CREATE TABLE stock_disposal_items (
+    disposal_item_id uuid NOT NULL DEFAULT (gen_random_uuid()),
+    disposal_id uuid NOT NULL,
+    component_id uuid NOT NULL,
+    cabinet_id uuid NOT NULL,
+    item_id uuid,
+    quantity integer NOT NULL DEFAULT 1,
+    note text,
+    CONSTRAINT stock_disposal_items_pkey PRIMARY KEY (disposal_item_id),
+    CONSTRAINT stock_disposal_items_disposal_id_fkey FOREIGN KEY (disposal_id) REFERENCES stock_disposals (disposal_id) ON DELETE CASCADE,
+    CONSTRAINT stock_disposal_items_component_id_fkey FOREIGN KEY (component_id) REFERENCES components (component_id),
+    CONSTRAINT stock_disposal_items_cabinet_id_fkey FOREIGN KEY (cabinet_id) REFERENCES storage_cabinets (cabinet_id),
+    CONSTRAINT stock_disposal_items_item_id_fkey FOREIGN KEY (item_id) REFERENCES component_items (item_id)
+);
+
+
+CREATE INDEX ix_inventory_audits_room_id ON inventory_audits (room_id);
+
+
+CREATE INDEX ix_inventory_audit_extras_receipt_id ON inventory_audit_extras (receipt_id) WHERE receipt_id IS NOT NULL;
+
+
+CREATE INDEX ix_stock_disposals_room_id ON stock_disposals (room_id);
+
+
+CREATE INDEX ix_stock_disposals_status ON stock_disposals (status);
+
+
+CREATE INDEX ix_stock_disposal_items_disposal_id ON stock_disposal_items (disposal_id);
 
 

@@ -65,7 +65,30 @@ public class InventoryTransactionService : IInventoryTransactionService
         InventoryTransactionQueryParams query, PageParams paging, CancellationToken ct = default)
     {
         var transactions = ApplyFilters(query);
-        var result = ToResponses(transactions.OrderByDescending(t => t.CreatedAt).ThenBy(t => t.TransactionId));
+        var asc = string.Equals(query.SortOrder, "asc", StringComparison.OrdinalIgnoreCase);
+        var ordered = (query.SortBy?.Trim().ToLowerInvariant()) switch
+        {
+            "type" => asc
+                ? transactions.OrderBy(t => t.Type).ThenByDescending(t => t.CreatedAt).ThenBy(t => t.TransactionId)
+                : transactions.OrderByDescending(t => t.Type).ThenByDescending(t => t.CreatedAt).ThenBy(t => t.TransactionId),
+            "componentname" => asc
+                ? transactions.OrderBy(t => t.Component.ComponentName).ThenByDescending(t => t.CreatedAt).ThenBy(t => t.TransactionId)
+                : transactions.OrderByDescending(t => t.Component.ComponentName).ThenByDescending(t => t.CreatedAt).ThenBy(t => t.TransactionId),
+            "quantitychange" => asc
+                ? transactions.OrderBy(t => t.QuantityChange).ThenByDescending(t => t.CreatedAt).ThenBy(t => t.TransactionId)
+                : transactions.OrderByDescending(t => t.QuantityChange).ThenByDescending(t => t.CreatedAt).ThenBy(t => t.TransactionId),
+            "location" => asc
+                ? transactions.OrderBy(t => t.Cabinet != null ? t.Cabinet.Room.RoomCode : "").ThenBy(t => t.Cabinet != null ? t.Cabinet.CabinetCode : "").ThenByDescending(t => t.CreatedAt)
+                : transactions.OrderByDescending(t => t.Cabinet != null ? t.Cabinet.Room.RoomCode : "").ThenByDescending(t => t.Cabinet != null ? t.Cabinet.CabinetCode : "").ThenByDescending(t => t.CreatedAt),
+            "createdbyname" => asc
+                ? transactions.OrderBy(t => t.CreatedByNavigation.FullName).ThenByDescending(t => t.CreatedAt).ThenBy(t => t.TransactionId)
+                : transactions.OrderByDescending(t => t.CreatedByNavigation.FullName).ThenByDescending(t => t.CreatedAt).ThenBy(t => t.TransactionId),
+            "createdat" => asc
+                ? transactions.OrderBy(t => t.CreatedAt).ThenBy(t => t.TransactionId)
+                : transactions.OrderByDescending(t => t.CreatedAt).ThenBy(t => t.TransactionId),
+            _ => transactions.OrderByDescending(t => t.CreatedAt).ThenBy(t => t.TransactionId),
+        };
+        var result = ToResponses(ordered);
         return PagedResult<InventoryTransactionResponse>.CreateAsync(result, paging, ct);
     }
 

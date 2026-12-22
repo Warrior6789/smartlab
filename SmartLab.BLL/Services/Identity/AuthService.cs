@@ -203,7 +203,7 @@ public class AuthService : IAuthService
         if (user is null || !user.IsActive)
             return;
 
-        await IssueCodeAsync(user, VerificationPurposes.PasswordReset, ct);
+        await IssueCodeAsync(user, VerificationPurposes.PasswordReset, ct, silentOnCooldown: true);
     }
 
     public async Task ResetPasswordAsync(ResetPasswordRequest request, CancellationToken ct = default)
@@ -228,7 +228,7 @@ public class AuthService : IAuthService
     /// Invalidates the user's open codes for <paramref name="purpose"/>, saves a new one and emails it.
     /// Rejects the request when the last code was sent less than <see cref="ResendCooldown"/> ago.
     /// </summary>
-    private async Task IssueCodeAsync(User user, string purpose, CancellationToken ct)
+    private async Task IssueCodeAsync(User user, string purpose, CancellationToken ct, bool silentOnCooldown = false)
     {
         var now = DateTime.UtcNow;
         var codes = _uow.Repository<VerificationCode>();
@@ -238,7 +238,11 @@ public class AuthService : IAuthService
             .ToListAsync(ct);
         var lastSentAt = openCodes.Count == 0 ? (DateTime?)null : openCodes.Max(c => c.CreatedAt);
         if (lastSentAt + ResendCooldown > now)
+        {
+            if (silentOnCooldown)
+                return;
             throw new BadRequestException($"Vui lòng đợi {(int)ResendCooldown.TotalSeconds} giây trước khi yêu cầu mã mới");
+        }
 
         foreach (var open in openCodes)
             open.UsedAt = now;

@@ -28,7 +28,7 @@ internal static class ExcelExport
             sheet.Cell(row, 1).Value = r.ComponentCode;
             sheet.Cell(row, 2).Value = r.ComponentName;
             sheet.Cell(row, 3).Value = r.CategoryName;
-            sheet.Cell(row, 4).Value = r.TrackingType;
+            sheet.Cell(row, 4).Value = TrackingTypeVi(r.TrackingType);
             sheet.Cell(row, 5).Value = r.Unit;
             sheet.Cell(row, 6).Value = r.Available;
             sheet.Cell(row, 7).Value = r.Borrowed;
@@ -110,7 +110,7 @@ internal static class ExcelExport
             var row = i + 6;
             sheet.Cell(row, 1).Value = item.ComponentCode;
             sheet.Cell(row, 2).Value = item.ComponentName;
-            sheet.Cell(row, 3).Value = item.TrackingType;
+            sheet.Cell(row, 3).Value = TrackingTypeVi(item.TrackingType);
             sheet.Cell(row, 4).Value = item.LostUnits;
             sheet.Cell(row, 5).Value = item.RetiredUnits;
             sheet.Cell(row, 6).Value = item.AdjustedOutQuantity;
@@ -149,7 +149,7 @@ internal static class ExcelExport
             sheet.Cell(row, 4).Value = r.ClassCode ?? "";
             sheet.Cell(row, 5).Value = r.ProjectTitle ?? "";
             sheet.Cell(row, 6).Value = r.RoomCode;
-            sheet.Cell(row, 7).Value = r.DueDate.ToString("yyyy-MM-dd");
+            sheet.Cell(row, 7).Value = r.DueDate.AddHours(7).ToString("dd/MM/yyyy");
             sheet.Cell(row, 8).Value = r.DaysOverdue;
             sheet.Cell(row, 9).Value = itemsText;
         }
@@ -189,7 +189,7 @@ internal static class ExcelExport
 
         var scopeLabel = !string.IsNullOrEmpty(audit.CabinetCode)
             ? $"Tủ {audit.CabinetCode} - {audit.CabinetName}"
-            : $"Nhóm hàng: {audit.TrackingType ?? "Tất cả"}";
+            : $"Nhóm hàng: {(string.IsNullOrWhiteSpace(audit.TrackingType) ? "Tất cả" : TrackingTypeVi(audit.TrackingType))}";
         var statusLabel = audit.Status switch
         {
             "Completed" => "Đã duyệt hoàn tất",
@@ -449,7 +449,7 @@ internal static class ExcelExport
             sheet.Cell(currentRow, 2).Style.Alignment.WrapText = true;
             sheet.Cell(currentRow, 3).Value = item.ComponentCode;
             sheet.Cell(currentRow, 3).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-            sheet.Cell(currentRow, 4).Value = item.TrackingType;
+            sheet.Cell(currentRow, 4).Value = TrackingTypeVi(item.TrackingType);
             sheet.Cell(currentRow, 4).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
             sheet.Cell(currentRow, 5).Value = item.CabinetCode;
             sheet.Cell(currentRow, 5).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
@@ -709,6 +709,14 @@ internal static class ExcelExport
         for (var col = 1; col <= columnCount; col++)
             sheet.Column(col).AdjustToContents();
     }
+
+    private static string TrackingTypeVi(string? trackingType) => (trackingType?.Trim().ToUpperInvariant()) switch
+    {
+        "CONSUMABLE" => "Tiêu hao",
+        "REUSABLE" => "Tái sử dụng",
+        "HIGH_VALUE" => "Giá trị cao",
+        _ => trackingType ?? "",
+    };
 
     private static ExportFileResponse ToResponse(XLWorkbook workbook, string fileName)
     {

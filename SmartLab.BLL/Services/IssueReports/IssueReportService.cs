@@ -361,9 +361,33 @@ public class IssueReportService : IIssueReportService
         var pageSize = Math.Clamp(paging.Size, 1, 100);
         var pageNumber = Math.Clamp(paging.Page, 1, int.MaxValue / pageSize);
         var totalCount = await reports.CountAsync(ct);
-        var entities = await reports
-            .OrderByDescending(report => report.CreatedAt)
-            .ThenByDescending(report => report.IssueReportId)
+        var asc = string.Equals(query.SortOrder, "asc", StringComparison.OrdinalIgnoreCase);
+        var ordered = (query.SortBy?.Trim().ToLowerInvariant()) switch
+        {
+            "itemcode" => asc
+                ? reports.OrderBy(r => r.ComponentItem.ItemCode).ThenByDescending(r => r.CreatedAt)
+                : reports.OrderByDescending(r => r.ComponentItem.ItemCode).ThenByDescending(r => r.CreatedAt),
+            "componentname" => asc
+                ? reports.OrderBy(r => r.ComponentItem.Component.ComponentName).ThenByDescending(r => r.CreatedAt)
+                : reports.OrderByDescending(r => r.ComponentItem.Component.ComponentName).ThenByDescending(r => r.CreatedAt),
+            "issuetype" => asc
+                ? reports.OrderBy(r => r.IssueType).ThenByDescending(r => r.CreatedAt)
+                : reports.OrderByDescending(r => r.IssueType).ThenByDescending(r => r.CreatedAt),
+            "roomcode" => asc
+                ? reports.OrderBy(r => r.ComponentItem.Cabinet.Room.RoomCode).ThenByDescending(r => r.CreatedAt)
+                : reports.OrderByDescending(r => r.ComponentItem.Cabinet.Room.RoomCode).ThenByDescending(r => r.CreatedAt),
+            "reportedbyname" => asc
+                ? reports.OrderBy(r => r.ReportedByNavigation.FullName).ThenByDescending(r => r.CreatedAt)
+                : reports.OrderByDescending(r => r.ReportedByNavigation.FullName).ThenByDescending(r => r.CreatedAt),
+            "status" => asc
+                ? reports.OrderBy(r => r.Status).ThenByDescending(r => r.CreatedAt)
+                : reports.OrderByDescending(r => r.Status).ThenByDescending(r => r.CreatedAt),
+            "createdat" => asc
+                ? reports.OrderBy(r => r.CreatedAt).ThenBy(r => r.IssueReportId)
+                : reports.OrderByDescending(r => r.CreatedAt).ThenByDescending(r => r.IssueReportId),
+            _ => reports.OrderByDescending(r => r.CreatedAt).ThenByDescending(r => r.IssueReportId),
+        };
+        var entities = await ordered
             .Skip((pageNumber - 1) * pageSize)
             .Take(pageSize)
             .ToListAsync(ct);

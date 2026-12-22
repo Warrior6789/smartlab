@@ -90,6 +90,15 @@ public class ComponentService : IComponentService
         }
 
         var filterRoomId = query.RoomId;
+        if (!filterRoomId.HasValue && query.ClassId.HasValue)
+        {
+            var classId = query.ClassId.Value;
+            filterRoomId = await _uow.Repository<Class>().QueryNoTracking()
+                .Where(cl => cl.ClassId == classId)
+                .Select(cl => cl.Course.RoomId)
+                .FirstOrDefaultAsync(ct);
+        }
+
         var result = components
             .OrderBy(c => EF.Functions.Collate(c.ComponentName, DbCollations.Vietnamese)).ThenBy(c => c.ComponentId)
             .Select(c => new ComponentResponse
@@ -117,6 +126,9 @@ public class ComponentService : IComponentService
                 DamagedQuantity = c.TrackingType == ComponentTrackingTypes.Consumable
                     ? 0
                     : c.ComponentItems.Count(i => (!filterRoomId.HasValue || i.Cabinet.RoomId == filterRoomId.Value) && i.Status == ComponentItemStatuses.Damaged),
+                LostQuantity = c.TrackingType == ComponentTrackingTypes.Consumable
+                    ? 0
+                    : c.ComponentItems.Count(i => (!filterRoomId.HasValue || i.Cabinet.RoomId == filterRoomId.Value) && i.Status == ComponentItemStatuses.Lost),
                 MinStock = c.MinStock,
                 LatestUnitPrice = c.StockReceiptItems
                     .Where(i => i.Receipt.Status == StockReceiptStatuses.Completed && i.UnitPrice > 0)
@@ -175,6 +187,9 @@ public class ComponentService : IComponentService
                                 DamagedQuantity = c.TrackingType == ComponentTrackingTypes.Consumable
                                     ? 0
                                     : c.ComponentItems.Count(i => i.Status == ComponentItemStatuses.Damaged),
+                                LostQuantity = c.TrackingType == ComponentTrackingTypes.Consumable
+                                    ? 0
+                                    : c.ComponentItems.Count(i => i.Status == ComponentItemStatuses.Lost),
                                 MinStock = c.MinStock,
                                 LatestUnitPrice = c.StockReceiptItems
                                     .Where(i => i.Receipt.Status == StockReceiptStatuses.Completed && i.UnitPrice > 0)

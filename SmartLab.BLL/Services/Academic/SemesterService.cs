@@ -76,6 +76,14 @@ public class SemesterService : ISemesterService
         if (request.StartDate < TodayInVietnam())
             throw new BadRequestException("Không thể tạo kỳ học trong quá khứ: ngày bắt đầu phải từ hôm nay trở đi.");
 
+        var overlapping = await _uow.Repository<Semester>().QueryNoTracking()
+            .Where(s => s.IsActive && s.StartDate <= request.EndDate && s.EndDate >= request.StartDate)
+            .Select(s => new { s.SemesterCode, s.StartDate, s.EndDate })
+            .FirstOrDefaultAsync(ct);
+        if (overlapping != null)
+            throw new ConflictException(
+                $"Khoảng thời gian học kỳ bị trùng với '{overlapping.SemesterCode}' ({overlapping.StartDate:dd/MM/yyyy} – {overlapping.EndDate:dd/MM/yyyy}).");
+
         var term = TermFor(request.StartDate);
         var code = request.SemesterCode?.Trim().ToUpperInvariant();
         if (string.IsNullOrEmpty(code))
