@@ -479,10 +479,13 @@ public class StockDisposalService : IStockDisposalService
                         .SetProperty(x => x.UpdatedAt, now), ct);
                 if (updated > 0)
                 {
-                    var fromAuditRetire = await transactions.QueryNoTracking()
-                        .AnyAsync(t => t.ItemId == line.ItemId.Value
-                                       && t.Type == InventoryTransactionTypes.Retire
-                                       && t.AuditId != null, ct);
+                    // Tính số dư sổ kho hiện tại của đúng mã thiết bị này:
+                    // - Nếu đã bị trừ trước đó (mượn chưa trả / chốt mất khi đang mượn / mất qua kiểm kê) thì số dư = 0 -> xuất hủy ghi 0 (tránh trừ 2 lần).
+                    // - Nếu đang còn trong sổ (sẵn sàng / hỏng / báo mất qua sự cố / mất kiểm kê nhưng đã tìm thấy đưa về kho) thì số dư = 1 -> xuất hủy ghi -1.
+                    var currentBalance = await transactions.QueryNoTracking()
+                        .Where(t => t.ItemId == line.ItemId.Value)
+                        .SumAsync(t => (int?)t.QuantityChange, ct) ?? 0;
+                    var quantityChange = currentBalance > 0 ? -currentBalance : 0;
 
                     await transactions.AddAsync(new InventoryTransaction
                     {
@@ -490,7 +493,7 @@ public class StockDisposalService : IStockDisposalService
                         ComponentId = line.ComponentId,
                         CabinetId = line.CabinetId,
                         ItemId = line.ItemId.Value,
-                        QuantityChange = fromAuditRetire ? 0 : -1,
+                        QuantityChange = quantityChange,
                         Reason = reasonText,
                         CreatedBy = userId,
                         CreatedAt = now,
@@ -627,13 +630,23 @@ public class StockDisposalService : IStockDisposalService
                     if (updated == 0)
                         throw new ConflictException("Có thiết bị đã thay đổi trạng thái sau khi xuất hủy, không thể hủy phiếu");
 
+                    var disposalReasonPrefix = $"Xuất hủy ({disposal.DisposalCode}):";
+                    var originalChange = await transactions.QueryNoTracking()
+                        .Where(t => t.ItemId == line.ItemId.Value
+                                    && t.Type == InventoryTransactionTypes.Retire
+                                    && t.Reason != null
+                                    && t.Reason.StartsWith(disposalReasonPrefix))
+                        .OrderByDescending(t => t.CreatedAt)
+                        .Select(t => (int?)t.QuantityChange)
+                        .FirstOrDefaultAsync(ct) ?? (hasLostAudit ? 0 : -1);
+
                     await transactions.AddAsync(new InventoryTransaction
                     {
                         Type = InventoryTransactionTypes.Adjust,
                         ComponentId = line.ComponentId,
                         CabinetId = line.CabinetId,
                         ItemId = line.ItemId.Value,
-                        QuantityChange = hasLostAudit ? 0 : 1,
+                        QuantityChange = -originalChange,
                         Reason = reasonText,
                         CreatedBy = userId,
                         CreatedAt = now,
