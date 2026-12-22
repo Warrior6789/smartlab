@@ -89,6 +89,7 @@ public class ComponentService : IComponentService
                                             < c.MinStock);
         }
 
+        var filterRoomId = query.RoomId;
         var result = components
             .OrderBy(c => EF.Functions.Collate(c.ComponentName, DbCollations.Vietnamese)).ThenBy(c => c.ComponentId)
             .Select(c => new ComponentResponse
@@ -105,17 +106,17 @@ public class ComponentService : IComponentService
                 TrackingType = c.TrackingType,
                 Unit = c.Unit,
                 TotalQuantity = c.TrackingType == ComponentTrackingTypes.Consumable
-                    ? c.ConsumableStocks.Sum(st => st.Quantity)
-                    : c.ComponentItems.Count(i => i.Status != ComponentItemStatuses.Retired),
+                    ? c.ConsumableStocks.Where(st => !filterRoomId.HasValue || st.Cabinet.RoomId == filterRoomId.Value).Sum(st => st.Quantity)
+                    : c.ComponentItems.Count(i => (!filterRoomId.HasValue || i.Cabinet.RoomId == filterRoomId.Value) && i.Status != ComponentItemStatuses.Retired),
                 AvailableQuantity = c.TrackingType == ComponentTrackingTypes.Consumable
-                    ? c.ConsumableStocks.Sum(st => st.Quantity)
-                    : c.ComponentItems.Count(i => i.Status == ComponentItemStatuses.Available),
+                    ? c.ConsumableStocks.Where(st => !filterRoomId.HasValue || st.Cabinet.RoomId == filterRoomId.Value).Sum(st => st.Quantity)
+                    : c.ComponentItems.Count(i => (!filterRoomId.HasValue || i.Cabinet.RoomId == filterRoomId.Value) && i.Status == ComponentItemStatuses.Available),
                 BorrowedQuantity = c.TrackingType == ComponentTrackingTypes.Consumable
                     ? 0
-                    : c.ComponentItems.Count(i => i.Status == ComponentItemStatuses.Borrowed),
+                    : c.ComponentItems.Count(i => (!filterRoomId.HasValue || i.Cabinet.RoomId == filterRoomId.Value) && i.Status == ComponentItemStatuses.Borrowed),
                 DamagedQuantity = c.TrackingType == ComponentTrackingTypes.Consumable
                     ? 0
-                    : c.ComponentItems.Count(i => i.Status == ComponentItemStatuses.Damaged),
+                    : c.ComponentItems.Count(i => (!filterRoomId.HasValue || i.Cabinet.RoomId == filterRoomId.Value) && i.Status == ComponentItemStatuses.Damaged),
                 MinStock = c.MinStock,
                 LatestUnitPrice = c.StockReceiptItems
                     .Where(i => i.Receipt.Status == StockReceiptStatuses.Completed && i.UnitPrice > 0)
@@ -129,7 +130,9 @@ public class ComponentService : IComponentService
         var page = await PagedResult<ComponentResponse>.CreateAsync(result, paging, ct);
         var componentIds = page.Items.Select(c => c.ComponentId).ToList();
 
-        var borrowable = await RoomStock.GetTotalAvailableAsync(_uow, componentIds, ct);
+        var borrowable = filterRoomId.HasValue
+            ? await RoomStock.GetAvailableAsync(_uow, filterRoomId.Value, componentIds, ct)
+            : await RoomStock.GetTotalAvailableAsync(_uow, componentIds, ct);
         foreach (var component in page.Items)
             component.BorrowableQuantity = borrowable.GetValueOrDefault(component.ComponentId);
 
