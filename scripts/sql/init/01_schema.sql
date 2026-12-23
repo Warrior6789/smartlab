@@ -315,6 +315,7 @@ CREATE TABLE inventory_audits (
     cabinet_id uuid,
     room_id uuid,
     tracking_type character varying(30),
+    category_id uuid,
     auditor_id uuid NOT NULL,
     audit_date timestamp with time zone NOT NULL DEFAULT (now()),
     status character varying(20) NOT NULL DEFAULT ('InProgress'::character varying),
@@ -329,6 +330,7 @@ CREATE TABLE inventory_audits (
     CONSTRAINT inventory_audits_auditor_id_fkey FOREIGN KEY (auditor_id) REFERENCES users (user_id),
     CONSTRAINT inventory_audits_cabinet_id_fkey FOREIGN KEY (cabinet_id) REFERENCES storage_cabinets (cabinet_id),
     CONSTRAINT inventory_audits_room_id_fkey FOREIGN KEY (room_id) REFERENCES lab_rooms (room_id),
+    CONSTRAINT inventory_audits_category_id_fkey FOREIGN KEY (category_id) REFERENCES component_categories (category_id) ON DELETE SET NULL,
     CONSTRAINT inventory_audits_reviewed_by_fkey FOREIGN KEY (reviewed_by) REFERENCES users (user_id)
 );
 COMMENT ON COLUMN inventory_audits.review_note IS 'Why the reviewer sent the count back (recount), or a note on approval';

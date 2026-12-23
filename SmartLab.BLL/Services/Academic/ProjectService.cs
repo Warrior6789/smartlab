@@ -1006,7 +1006,7 @@ public class ProjectService : IProjectService
                                                                 && tm.Status == TeamMemberStatuses.Accepted)))
             || (p.Status != ProjectStatuses.Draft
                 && ((p.Class != null && p.Class.Instructor != null && p.Class.Instructor.UserId == userId)
-                    || p.BorrowRequests.Any(r => r.ReviewedBy == userId))));
+                    || (p.Class == null && p.Team != null && p.Team.Class != null && p.Team.Class.Instructor != null && p.Team.Class.Instructor.UserId == userId))));
     }
 
     /// <summary>

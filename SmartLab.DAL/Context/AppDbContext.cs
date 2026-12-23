@@ -835,6 +835,7 @@ public partial class AppDbContext : DbContext
             entity.Property(e => e.TrackingType)
                 .HasMaxLength(30)
                 .HasColumnName("tracking_type");
+            entity.Property(e => e.CategoryId).HasColumnName("category_id");
 
             entity.HasOne(d => d.Auditor).WithMany(p => p.InventoryAuditAuditors)
                 .HasForeignKey(d => d.AuditorId)
@@ -852,6 +853,11 @@ public partial class AppDbContext : DbContext
             entity.HasOne(d => d.Room).WithMany(p => p.InventoryAudits)
                 .HasForeignKey(d => d.RoomId)
                 .HasConstraintName("inventory_audits_room_id_fkey");
+
+            entity.HasOne(d => d.Category).WithMany()
+                .HasForeignKey(d => d.CategoryId)
+                .OnDelete(DeleteBehavior.SetNull)
+                .HasConstraintName("inventory_audits_category_id_fkey");
 
             entity.HasMany(d => d.Items).WithMany(p => p.Audits)
                 .UsingEntity<Dictionary<string, object>>(

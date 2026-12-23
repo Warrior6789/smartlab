@@ -60,6 +60,9 @@ public class InventoryAuditService : IInventoryAuditService
         if (query.RoomId.HasValue)
             audits = audits.Where(a => (a.RoomId ?? a.Cabinet!.RoomId) == query.RoomId.Value);
 
+        if (query.CategoryId.HasValue)
+            audits = audits.Where(a => a.CategoryId == query.CategoryId.Value);
+
         var status = InventoryAuditStatuses.Normalize(query.Status);
         if (status != null)
             audits = audits.Where(a => a.Status == status);
@@ -75,6 +78,8 @@ public class InventoryAuditService : IInventoryAuditService
                 RoomId = a.RoomId ?? a.Cabinet!.RoomId,
                 RoomCode = a.Room != null ? a.Room.RoomCode : a.Cabinet!.Room.RoomCode,
                 TrackingType = a.TrackingType,
+                CategoryId = a.CategoryId,
+                CategoryName = a.Category != null ? a.Category.CategoryName : null,
                 AuditorId = a.AuditorId,
                 AuditorName = a.Auditor.FullName,
                 AuditDate = a.AuditDate,
@@ -118,6 +123,8 @@ public class InventoryAuditService : IInventoryAuditService
                             RoomId = a.RoomId ?? a.Cabinet!.RoomId,
                             RoomCode = a.Room != null ? a.Room.RoomCode : a.Cabinet!.Room.RoomCode,
                             TrackingType = a.TrackingType,
+                            CategoryId = a.CategoryId,
+                            CategoryName = a.Category != null ? a.Category.CategoryName : null,
                             AuditorId = a.AuditorId,
                             AuditorName = a.Auditor.FullName,
                             AuditDate = a.AuditDate,
@@ -146,6 +153,8 @@ public class InventoryAuditService : IInventoryAuditService
                     .Where(st => st.Quantity > 0 && st.Cabinet.RoomId == audit.RoomId);
                 if (audit.CabinetId.HasValue)
                     stockQuery = stockQuery.Where(st => st.CabinetId == audit.CabinetId.Value);
+                if (audit.CategoryId.HasValue)
+                    stockQuery = stockQuery.Where(st => st.Component.CategoryId == audit.CategoryId.Value);
 
                 var stockRows = await stockQuery
                     .Select(st => new
@@ -181,6 +190,8 @@ public class InventoryAuditService : IInventoryAuditService
                     itemQuery = itemQuery.Where(i => i.CabinetId == audit.CabinetId.Value);
                 if (!string.IsNullOrEmpty(audit.TrackingType))
                     itemQuery = itemQuery.Where(i => i.Component.TrackingType == audit.TrackingType);
+                if (audit.CategoryId.HasValue)
+                    itemQuery = itemQuery.Where(i => i.Component.CategoryId == audit.CategoryId.Value);
 
                 audit.Items = await itemQuery
                     .OrderBy(i => i.Component.ComponentCode).ThenBy(i => i.ItemCode)
@@ -250,6 +261,8 @@ public class InventoryAuditService : IInventoryAuditService
                     itemQuery = itemQuery.Where(i => i.CabinetId == audit.CabinetId.Value);
                 if (!string.IsNullOrEmpty(audit.TrackingType))
                     itemQuery = itemQuery.Where(i => i.Component.TrackingType == audit.TrackingType);
+                if (audit.CategoryId.HasValue)
+                    itemQuery = itemQuery.Where(i => i.Component.CategoryId == audit.CategoryId.Value);
 
                 var trackedGroups = await itemQuery
                     .GroupBy(i => new
@@ -355,6 +368,16 @@ public class InventoryAuditService : IInventoryAuditService
     {
         var userId = _currentUser.UserId ?? throw new UnauthorizedException();
         var trackingType = ComponentTrackingTypes.Normalize(request.TrackingType);
+        Guid? categoryId = request.CategoryId.HasValue && request.CategoryId.Value != Guid.Empty
+            ? request.CategoryId.Value
+            : null;
+        if (categoryId.HasValue)
+        {
+            var categoryExists = await _uow.Repository<ComponentCategory>().QueryNoTracking()
+                .AnyAsync(c => c.CategoryId == categoryId.Value, ct);
+            if (!categoryExists)
+                throw new NotFoundException("Không tìm thấy danh mục linh kiện");
+        }
 
         Guid roomId;
         Guid? cabinetId = request.CabinetId.HasValue && request.CabinetId.Value != Guid.Empty
@@ -391,14 +414,16 @@ public class InventoryAuditService : IInventoryAuditService
             && await _uow.Repository<ConsumableStock>().QueryNoTracking()
                 .AnyAsync(st => st.Quantity > 0
                                 && st.Cabinet.RoomId == roomId
-                                && (!cabinetId.HasValue || st.CabinetId == cabinetId.Value), ct);
+                                && (!cabinetId.HasValue || st.CabinetId == cabinetId.Value)
+                                && (!categoryId.HasValue || st.Component.CategoryId == categoryId.Value), ct);
 
         var hasUnits = (trackingType == null || trackingType != ComponentTrackingTypes.Consumable)
             && await _uow.Repository<ComponentItem>().QueryNoTracking()
                 .AnyAsync(i => i.Status == ComponentItemStatuses.Available
                                && i.Cabinet.RoomId == roomId
                                && (!cabinetId.HasValue || i.CabinetId == cabinetId.Value)
-                               && (trackingType == null || i.Component.TrackingType == trackingType), ct);
+                               && (trackingType == null || i.Component.TrackingType == trackingType)
+                               && (!categoryId.HasValue || i.Component.CategoryId == categoryId.Value), ct);
 
         if (!hasConsumables && !hasUnits)
             throw new BadRequestException("Phạm vi kiểm kê đang trống, không có linh kiện nào để kiểm");
@@ -410,6 +435,7 @@ public class InventoryAuditService : IInventoryAuditService
             .AnyAsync(a => (a.RoomId ?? a.Cabinet!.RoomId) == roomId
                            && a.CabinetId == cabinetId
                            && a.TrackingType == trackingType
+                           && a.CategoryId == categoryId
                            && (a.Status == InventoryAuditStatuses.InProgress || a.Status == InventoryAuditStatuses.Submitted), ct);
         if (open)
             throw new ConflictException("Phạm vi này đang có phiên kiểm kê chưa xong (đang kiểm hoặc chờ duyệt)");
@@ -419,6 +445,7 @@ public class InventoryAuditService : IInventoryAuditService
             CabinetId = cabinetId,
             RoomId = roomId,
             TrackingType = trackingType,
+            CategoryId = categoryId,
             AuditorId = userId,
             AuditDate = DateTime.UtcNow,
             Status = InventoryAuditStatuses.InProgress,
@@ -467,7 +494,7 @@ public class InventoryAuditService : IInventoryAuditService
     {
         var audit = await _uow.Repository<InventoryAudit>().QueryNoTracking()
                         .Where(a => a.AuditId == auditId)
-                        .Select(a => new { a.CabinetId, RoomId = a.RoomId ?? a.Cabinet!.RoomId, a.TrackingType, a.Status, a.Note })
+                        .Select(a => new { a.CabinetId, RoomId = a.RoomId ?? a.Cabinet!.RoomId, a.TrackingType, a.CategoryId, a.Status, a.Note })
                         .FirstOrDefaultAsync(ct)
                     ?? throw new NotFoundException("Không tìm thấy phiên kiểm kê");
         await EnsureCountedByLabStaffOfRoomAsync(audit.RoomId, ct);
@@ -526,6 +553,8 @@ public class InventoryAuditService : IInventoryAuditService
                             && i.Status == ComponentItemStatuses.Available);
             if (audit.CabinetId.HasValue)
                 itemsQuery = itemsQuery.Where(i => i.CabinetId == audit.CabinetId.Value);
+            if (audit.CategoryId.HasValue)
+                itemsQuery = itemsQuery.Where(i => i.Component.CategoryId == audit.CategoryId.Value);
 
             var items = await itemsQuery.ToListAsync(ct);
             if (items.Count < missingIds.Count)

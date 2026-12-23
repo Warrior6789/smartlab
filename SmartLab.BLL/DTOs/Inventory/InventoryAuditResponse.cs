@@ -9,6 +9,8 @@ public class InventoryAuditResponse
     public Guid RoomId { get; set; }
     public string RoomCode { get; set; } = string.Empty;
     public string? TrackingType { get; set; }
+    public Guid? CategoryId { get; set; }
+    public string? CategoryName { get; set; }
     public Guid AuditorId { get; set; }
     public string AuditorName { get; set; } = string.Empty;
     public DateTime AuditDate { get; set; }
