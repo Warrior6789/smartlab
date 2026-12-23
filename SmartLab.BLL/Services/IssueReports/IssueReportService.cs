@@ -145,6 +145,14 @@ public class IssueReportService : IIssueReportService
             throw;
         }
 
+        await _auditLogger.AddAsync(
+            AuditActions.ConfirmIssueReport,
+            nameof(IssueReport),
+            reportId.ToString(),
+            newValue: new { IssueType = issueType, item.ItemCode, Replace = request.Replace },
+            ct: ct);
+        await _uow.SaveChangesAsync(ct);
+
         var response = await LoadDetailAsync(reportId, ct);
         response.ReplacementBorrowItemId = replacementId;
         return response;
