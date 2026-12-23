@@ -42,9 +42,13 @@ public partial class InventoryAudit
 
     public string? TrackingType { get; set; }
 
+    public Guid? CategoryId { get; set; }
+
     public virtual User Auditor { get; set; } = null!;
 
     public virtual StorageCabinet? Cabinet { get; set; }
+
+    public virtual ComponentCategory? Category { get; set; }
 
     public virtual ICollection<InventoryAuditCount> InventoryAuditCounts { get; set; } = new List<InventoryAuditCount>();
 
