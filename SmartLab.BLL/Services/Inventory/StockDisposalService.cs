@@ -217,6 +217,46 @@ public class StockDisposalService : IStockDisposalService
                 throw new ForbiddenException("Bạn không phụ trách phòng lab của phiếu xuất hủy này");
         }
 
+        var unitIds = disposal.Items
+            .Where(i => i.ItemId.HasValue)
+            .Select(i => i.ItemId!.Value)
+            .Distinct()
+            .ToList();
+        if (unitIds.Count > 0)
+        {
+            var borrowLinks = await _uow.Repository<IssueReport>().QueryNoTracking()
+                .Where(r => unitIds.Contains(r.ComponentItemId)
+                            && r.BorrowItemId != null
+                            && r.Status != IssueReportStatuses.Rejected)
+                .OrderByDescending(r => r.CreatedAt)
+                .Select(r => new
+                {
+                    r.ComponentItemId,
+                    BorrowRequestId = r.BorrowItem!.BorrowRequestId,
+                    BorrowRequestCode = r.BorrowItem.BorrowRequest.RequestCode,
+                    BorrowerName = r.BorrowItem.BorrowRequest.Requester.FullName,
+                    BorrowerCode = r.BorrowItem.BorrowRequest.Requester.StudentProfile != null
+                        ? r.BorrowItem.BorrowRequest.Requester.StudentProfile.StudentCode
+                        : null,
+                })
+                .ToListAsync(ct);
+
+            var linkByItem = new Dictionary<Guid, (Guid RequestId, string RequestCode, string BorrowerName, string? BorrowerCode)>();
+            foreach (var row in borrowLinks)
+                linkByItem.TryAdd(row.ComponentItemId, (row.BorrowRequestId, row.BorrowRequestCode, row.BorrowerName, row.BorrowerCode));
+
+            foreach (var item in disposal.Items)
+            {
+                if (item.ItemId.HasValue && linkByItem.TryGetValue(item.ItemId.Value, out var link))
+                {
+                    item.BorrowRequestId = link.RequestId;
+                    item.BorrowRequestCode = link.RequestCode;
+                    item.BorrowerName = link.BorrowerName;
+                    item.BorrowerCode = link.BorrowerCode;
+                }
+            }
+        }
+
         return disposal;
     }
 
