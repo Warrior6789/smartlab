@@ -16,4 +16,10 @@ public class StockDisposalItemResponse
     public decimal? UnitPrice { get; set; }
     public decimal? LineTotal => UnitPrice.HasValue ? UnitPrice.Value * Quantity : null;
     public string? Note { get; set; }
+
+    /// <summary>Borrow request linked via an IssueReport for this unit, when disposed after a loan loss/damage.</summary>
+    public Guid? BorrowRequestId { get; set; }
+    public string? BorrowRequestCode { get; set; }
+    public string? BorrowerName { get; set; }
+    public string? BorrowerCode { get; set; }
 }
