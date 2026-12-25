@@ -82,7 +82,29 @@ internal static class ExcelExport
             }
         }
 
-        ApplyTableBorders(sheet, 5, rows.Count + 5, headers.Length);
+        var lastRow = rows.Count + 5;
+        if (rows.Count > 0)
+        {
+            var totalRow = lastRow + 1;
+            sheet.Cell(totalRow, 2).Value = "TỔNG CỘNG";
+            sheet.Cell(totalRow, 5).FormulaA1 = $"SUM(E6:E{lastRow})";
+            sheet.Cell(totalRow, 6).FormulaA1 = $"SUM(F6:F{lastRow})";
+            sheet.Cell(totalRow, 7).FormulaA1 = $"SUM(G6:G{lastRow})";
+            sheet.Cell(totalRow, 8).FormulaA1 = $"SUM(H6:H{lastRow})";
+            for (var c = 5; c <= 8; c++)
+                sheet.Cell(totalRow, c).Style.NumberFormat.Format = "#,##0";
+            if (includeMoney)
+            {
+                sheet.Cell(totalRow, 10).FormulaA1 = $"SUM(J6:J{lastRow})";
+                sheet.Cell(totalRow, 10).Style.NumberFormat.Format = "#,##0";
+            }
+            var totalRange = sheet.Range(totalRow, 1, totalRow, headers.Length);
+            totalRange.Style.Font.Bold = true;
+            totalRange.Style.Fill.BackgroundColor = XLColor.FromHtml("#E2E8F0");
+            lastRow = totalRow;
+        }
+
+        ApplyTableBorders(sheet, 5, lastRow, headers.Length);
         FinalizeSheet(sheet, headers.Length);
         return ToResponse(workbook, $"BaoCao_XuatNhapTon_{DateTime.UtcNow:yyyyMMdd_HHmm}.xlsx");
     }

@@ -47,12 +47,15 @@ public class ClassService : IClassService
 
     public async Task<ClassResponse> CreateAsync(CreateClassRequest request, CancellationToken ct = default)
     {
-        var courseCode = await _uow.Repository<Course>().QueryNoTracking()
+        var course = await _uow.Repository<Course>().QueryNoTracking()
             .Where(c => c.CourseId == request.CourseId)
-            .Select(c => c.CourseCode)
+            .Select(c => new { c.CourseCode, c.IsActive })
             .FirstOrDefaultAsync(ct);
-        if (courseCode == null)
+        if (course == null)
             throw new NotFoundException("Môn học", request.CourseId);
+        if (!course.IsActive)
+            throw new BadRequestException("Môn học đang tạm khóa, không thể mở lớp mới.");
+        var courseCode = course.CourseCode;
 
         var semesterCode = await _uow.Repository<Semester>().QueryNoTracking()
             .Where(s => s.SemesterId == request.SemesterId)
@@ -233,12 +236,15 @@ public class ClassService : IClassService
             .FirstOrDefaultAsync(c => c.ClassId == id, ct)
             ?? throw new NotFoundException("Lớp học", id);
 
-        var courseCode = await _uow.Repository<Course>().QueryNoTracking()
+        var course = await _uow.Repository<Course>().QueryNoTracking()
             .Where(c => c.CourseId == request.CourseId)
-            .Select(c => c.CourseCode)
+            .Select(c => new { c.CourseCode, c.IsActive })
             .FirstOrDefaultAsync(ct);
-        if (courseCode == null)
+        if (course == null)
             throw new NotFoundException("Môn học", request.CourseId);
+        if (!course.IsActive && request.CourseId != entity.CourseId)
+            throw new BadRequestException("Môn học đang tạm khóa, không thể chuyển lớp sang môn này.");
+        var courseCode = course.CourseCode;
 
         var newCode = request.ClassCode.Trim();
         var courseChanged = request.CourseId != entity.CourseId;
