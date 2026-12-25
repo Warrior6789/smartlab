@@ -1093,8 +1093,30 @@ public class ReportService : IReportService
         if (rooms != null)
             txQuery = txQuery.Where(t => t.CabinetId != null && rooms.Contains(t.Cabinet!.RoomId));
 
-        var openingMap = await txQuery
-            .Where(t => t.CreatedAt < period.FromUtc)
+        // Neo tồn cuối kỳ theo tồn kho vật lý thực tế hiện tại trừ ngược các phát sinh sau Đến ngày,
+        // giúp Tồn đầu kỳ / Tồn cuối kỳ không bị âm do dữ liệu seed thiếu phiếu nhập ban đầu.
+        var consumableQuery = _uow.Repository<ConsumableStock>().QueryNoTracking()
+            .Where(s => componentIds.Contains(s.ComponentId));
+        var itemQuery = _uow.Repository<ComponentItem>().QueryNoTracking()
+            .Where(i => componentIds.Contains(i.ComponentId) && i.Status == ComponentItemStatuses.Available);
+        if (rooms != null)
+        {
+            consumableQuery = consumableQuery.Where(s => rooms.Contains(s.Cabinet.RoomId));
+            itemQuery = itemQuery.Where(i => rooms.Contains(i.Cabinet.RoomId));
+        }
+
+        var consumableStockMap = await consumableQuery
+            .GroupBy(s => s.ComponentId)
+            .Select(g => new { ComponentId = g.Key, Qty = g.Sum(s => s.Quantity) })
+            .ToDictionaryAsync(x => x.ComponentId, x => x.Qty, ct);
+
+        var unitStockMap = await itemQuery
+            .GroupBy(i => i.ComponentId)
+            .Select(g => new { ComponentId = g.Key, Qty = g.Count() })
+            .ToDictionaryAsync(x => x.ComponentId, x => x.Qty, ct);
+
+        var afterPeriodNetMap = await txQuery
+            .Where(t => t.CreatedAt >= period.ToExclusiveUtc)
             .GroupBy(t => t.ComponentId)
             .Select(g => new { ComponentId = g.Key, Qty = g.Sum(t => t.QuantityChange) })
             .ToDictionaryAsync(x => x.ComponentId, x => x.Qty, ct);
@@ -1146,9 +1168,12 @@ public class ReportService : IReportService
         var rows = new List<InOutBalanceRowResponse>(components.Count);
         foreach (var c in components)
         {
-            var opening = openingMap.GetValueOrDefault(c.ComponentId, 0);
+            var currentStock = consumableStockMap.GetValueOrDefault(c.ComponentId, 0)
+                             + unitStockMap.GetValueOrDefault(c.ComponentId, 0);
+            var afterNet = afterPeriodNetMap.GetValueOrDefault(c.ComponentId, 0);
             var (inQty, outQty) = periodMap.GetValueOrDefault(c.ComponentId, (0, 0));
-            var closing = opening + inQty - outQty;
+            var closing = Math.Max(0, currentStock - afterNet);
+            var opening = Math.Max(0, closing - inQty + outQty);
 
             if (query.OnlyWithActivity && opening == 0 && inQty == 0 && outQty == 0 && closing == 0)
                 continue;
