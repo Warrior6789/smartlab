@@ -519,12 +519,10 @@ public class StockDisposalService : IStockDisposalService
                         .SetProperty(x => x.UpdatedAt, now), ct);
                 if (updated > 0)
                 {
-                    // Tính số dư sổ kho hiện tại của đúng mã thiết bị này:
-                    // - Nếu đã bị trừ trước đó (mượn chưa trả / chốt mất khi đang mượn / mất qua kiểm kê) thì số dư = 0 -> xuất hủy ghi 0 (tránh trừ 2 lần).
-                    // - Nếu đang còn trong sổ (sẵn sàng / hỏng / báo mất qua sự cố / mất kiểm kê nhưng đã tìm thấy đưa về kho) thì số dư = 1 -> xuất hủy ghi -1.
-                    var currentBalance = await transactions.QueryNoTracking()
+                    var itemTxSum = await transactions.QueryNoTracking()
                         .Where(t => t.ItemId == line.ItemId.Value)
                         .SumAsync(t => (int?)t.QuantityChange, ct) ?? 0;
+                    var currentBalance = 1 + itemTxSum;
                     var quantityChange = currentBalance > 0 ? -currentBalance : 0;
 
                     await transactions.AddAsync(new InventoryTransaction
