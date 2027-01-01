@@ -13,4 +13,7 @@ public class BorrowRequestQueryParams
 
     /// <summary>Filter requests belonging to classes of a specific semester.</summary>
     public Guid? SemesterId { get; set; }
+
+    /// <summary>true: sort oldest RequestDate first (FIFO); false/null: newest first.</summary>
+    public bool? OldestFirst { get; set; }
 }

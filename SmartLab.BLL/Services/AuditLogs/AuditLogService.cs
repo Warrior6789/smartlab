@@ -56,8 +56,28 @@ public class AuditLogService : IAuditLogService
             logs = logs.Where(l => l.CreatedAt < toExclusive);
         }
 
-        var result = logs
-            .OrderByDescending(l => l.CreatedAt).ThenByDescending(l => l.AuditLogId)
+        var asc = string.Equals(query.SortOrder, "asc", StringComparison.OrdinalIgnoreCase);
+        var ordered = (query.SortBy?.Trim().ToLowerInvariant()) switch
+        {
+            "fullname" => asc
+                ? logs.OrderBy(l => l.User != null ? l.User.FullName : "").ThenByDescending(l => l.CreatedAt)
+                : logs.OrderByDescending(l => l.User != null ? l.User.FullName : "").ThenByDescending(l => l.CreatedAt),
+            "action" => asc
+                ? logs.OrderBy(l => l.Action).ThenByDescending(l => l.CreatedAt)
+                : logs.OrderByDescending(l => l.Action).ThenByDescending(l => l.CreatedAt),
+            "entityname" => asc
+                ? logs.OrderBy(l => l.EntityName).ThenByDescending(l => l.CreatedAt)
+                : logs.OrderByDescending(l => l.EntityName).ThenByDescending(l => l.CreatedAt),
+            "issuccess" => asc
+                ? logs.OrderBy(l => l.IsSuccess).ThenByDescending(l => l.CreatedAt)
+                : logs.OrderByDescending(l => l.IsSuccess).ThenByDescending(l => l.CreatedAt),
+            "createdat" => asc
+                ? logs.OrderBy(l => l.CreatedAt).ThenBy(l => l.AuditLogId)
+                : logs.OrderByDescending(l => l.CreatedAt).ThenByDescending(l => l.AuditLogId),
+            _ => logs.OrderByDescending(l => l.CreatedAt).ThenByDescending(l => l.AuditLogId),
+        };
+
+        var result = ordered
             .Select(l => new AuditLogResponse
             {
                 AuditLogId = l.AuditLogId,

@@ -4,6 +4,7 @@ using SmartLab.BLL.Common;
 using SmartLab.BLL.Common.Exceptions;
 using SmartLab.BLL.Constants;
 using SmartLab.BLL.DTOs.Inventory;
+using SmartLab.BLL.External.CurrentUser;
 using SmartLab.BLL.Interfaces.Inventory;
 using SmartLab.DAL.Entities;
 using SmartLab.DAL.UnitOfWork;
@@ -13,16 +14,29 @@ namespace SmartLab.BLL.Services.Inventory;
 public class CabinetService : ICabinetService
 {
     private readonly IUnitOfWork _uow;
+    private readonly ICurrentUserService _currentUser;
 
-    public CabinetService(IUnitOfWork uow)
+    public CabinetService(IUnitOfWork uow, ICurrentUserService currentUser)
     {
         _uow = uow;
+        _currentUser = currentUser;
     }
+
+    private bool IsScopedToOwnLabs =>
+        _currentUser.IsInRole(RoleNames.LabStaff)
+        && !_currentUser.IsInRole(RoleNames.Admin)
+        && !_currentUser.IsInRole(RoleNames.InventoryManager);
 
     public Task<PagedResult<CabinetResponse>> GetCabinetsAsync(
         CabinetQueryParams query, PageParams paging, CancellationToken ct = default)
     {
         var cabinets = _uow.Repository<StorageCabinet>().QueryNoTracking();
+
+        if (IsScopedToOwnLabs)
+        {
+            var userId = _currentUser.UserId ?? throw new UnauthorizedException();
+            cabinets = cabinets.Where(c => c.Room.LabRoomStaffs.Any(s => s.UserId == userId));
+        }
 
         if (!string.IsNullOrWhiteSpace(query.Search))
         {
@@ -67,6 +81,15 @@ public class CabinetService : ICabinetService
                           })
                           .FirstOrDefaultAsync(ct)
                       ?? throw new NotFoundException("Không tìm thấy tủ");
+
+        if (IsScopedToOwnLabs)
+        {
+            var userId = _currentUser.UserId ?? throw new UnauthorizedException();
+            var assigned = await _uow.Repository<LabRoomStaff>().QueryNoTracking()
+                .AnyAsync(s => s.RoomId == cabinet.RoomId && s.UserId == userId, ct);
+            if (!assigned)
+                throw new ForbiddenException("Bạn không có quyền xem tủ của phòng lab khác");
+        }
 
         var itemContents = await _uow.Repository<ComponentItem>().QueryNoTracking()
             .Where(i => i.CabinetId == cabinetId

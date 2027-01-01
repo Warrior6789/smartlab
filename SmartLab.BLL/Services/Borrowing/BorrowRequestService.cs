@@ -76,7 +76,7 @@ public class BorrowRequestService : IBorrowRequestService
                                 || r.Project.Team.TeamMembers.Any(tm => tm.Student.UserId == userId
                                                                         && tm.Status == TeamMemberStatuses.Accepted))));
 
-        return ToPagedResponses(Filter(requests, query), paging, ct);
+        return ToPagedResponses(Filter(requests, query), paging, ct, query.OldestFirst == true);
     }
 
     public Task<PagedResult<BorrowRequestResponse>> GetTeachingRequestsAsync(
@@ -89,7 +89,7 @@ public class BorrowRequestService : IBorrowRequestService
             requests = requests.Where(r => r.Class != null && r.Class.Instructor != null && r.Class.Instructor.UserId == userId);
         }
 
-        return ToPagedResponses(Filter(requests, query), paging, ct);
+        return ToPagedResponses(Filter(requests, query), paging, ct, query.OldestFirst == true);
     }
 
     public Task<PagedResult<BorrowRequestResponse>> GetRequestsAsync(
@@ -103,7 +103,7 @@ public class BorrowRequestService : IBorrowRequestService
             requests = requests.Where(r => myRooms.Contains(r.RoomId));
         }
 
-        return ToPagedResponses(Filter(requests, query), paging, ct);
+        return ToPagedResponses(Filter(requests, query), paging, ct, query.OldestFirst == true);
     }
 
     public async Task<List<OtherLabRequestResponse>> FindInOtherLabsAsync(string? search, CancellationToken ct = default)
@@ -141,7 +141,7 @@ public class BorrowRequestService : IBorrowRequestService
 
         var userId = _currentUser.UserId;
         var overdueBefore = OverdueBefore();
-        return await VisibleRequests()
+        var detail = await VisibleRequests()
                    .Where(r => r.BorrowRequestId == borrowRequestId)
                    .Select(r => new BorrowRequestDetailResponse
                    {
@@ -245,6 +245,46 @@ public class BorrowRequestService : IBorrowRequestService
                    .AsSplitQuery()
                    .FirstOrDefaultAsync(ct)
                ?? throw new ForbiddenException("Bạn không có quyền xem đơn mượn này");
+
+        var issueUnitIds = detail.Items
+            .Where(i => i.ComponentItemId.HasValue
+                        && (i.Status == BorrowItemStatuses.Lost || i.Status == BorrowItemStatuses.Damaged))
+            .Select(i => i.ComponentItemId!.Value)
+            .Distinct()
+            .ToList();
+        if (issueUnitIds.Count > 0)
+        {
+            var disposalRows = await _uow.Repository<StockDisposalItem>().QueryNoTracking()
+                .Where(di => di.ItemId.HasValue
+                             && issueUnitIds.Contains(di.ItemId.Value)
+                             && di.Disposal.Status != StockDisposalStatuses.Cancelled
+                             && di.Disposal.Status != StockDisposalStatuses.Rejected)
+                .OrderByDescending(di => di.Disposal.CreatedAt)
+                .Select(di => new
+                {
+                    ItemId = di.ItemId!.Value,
+                    di.DisposalId,
+                    di.Disposal.DisposalCode,
+                    di.Disposal.Status,
+                })
+                .ToListAsync(ct);
+
+            var disposalByItem = new Dictionary<Guid, (Guid DisposalId, string DisposalCode, string Status)>();
+            foreach (var row in disposalRows)
+                disposalByItem.TryAdd(row.ItemId, (row.DisposalId, row.DisposalCode, row.Status));
+
+            foreach (var item in detail.Items)
+            {
+                if (item.ComponentItemId.HasValue && disposalByItem.TryGetValue(item.ComponentItemId.Value, out var d))
+                {
+                    item.DisposalId = d.DisposalId;
+                    item.DisposalCode = d.DisposalCode;
+                    item.DisposalStatus = d.Status;
+                }
+            }
+        }
+
+        return detail;
     }
 
     /// <summary>Reads a student card so staff can find the request. The photo is not stored and nothing is decided from it.</summary>
@@ -1275,10 +1315,15 @@ public class BorrowRequestService : IBorrowRequestService
         if (stillOut)
             return;
 
+        var hasLost = await _uow.Repository<BorrowItem>().QueryNoTracking()
+            .AnyAsync(i => i.BorrowRequestId == borrowRequestId
+                           && i.Status == BorrowItemStatuses.Lost, ct);
+        var finalStatus = hasLost ? BorrowRequestStatuses.ClosedWithLoss : BorrowRequestStatuses.Returned;
+
         await _uow.Repository<BorrowRequest>().Query()
             .Where(r => r.BorrowRequestId == borrowRequestId)
             .ExecuteUpdateAsync(s => s
-                .SetProperty(r => r.Status, BorrowRequestStatuses.Returned)
+                .SetProperty(r => r.Status, finalStatus)
                 .SetProperty(r => r.ReturnedAt, now), ct);
     }
 
@@ -1419,11 +1464,13 @@ public class BorrowRequestService : IBorrowRequestService
     private static DateTime OverdueBefore() => DateTime.UtcNow.AddDays(-1);
 
     private static Task<PagedResult<BorrowRequestResponse>> ToPagedResponses(
-        IQueryable<BorrowRequest> requests, PageParams paging, CancellationToken ct)
+        IQueryable<BorrowRequest> requests, PageParams paging, CancellationToken ct, bool oldestFirst = false)
     {
         var overdueBefore = OverdueBefore();
-        var result = requests
-            .OrderByDescending(r => r.RequestDate).ThenBy(r => r.BorrowRequestId)
+        var ordered = oldestFirst
+            ? requests.OrderBy(r => r.RequestDate).ThenBy(r => r.BorrowRequestId)
+            : requests.OrderByDescending(r => r.RequestDate).ThenBy(r => r.BorrowRequestId);
+        var result = ordered
             .Select(r => new BorrowRequestResponse
             {
                 BorrowRequestId = r.BorrowRequestId,

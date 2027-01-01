@@ -14,7 +14,7 @@ public class PagedResult<T>
 
     public static async Task<PagedResult<T>> CreateAsync(IQueryable<T> query, PageParams paging, CancellationToken ct = default)
     {
-        var pageSize = Math.Clamp(paging.Size, 1, 100);
+        var pageSize = Math.Clamp(paging.Size, 1, 5000);
         var pageNumber = Math.Clamp(paging.Page, 1, int.MaxValue / pageSize);
 
         var total = await query.CountAsync(ct);

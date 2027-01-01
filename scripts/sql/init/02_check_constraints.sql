@@ -5,7 +5,7 @@ ALTER TABLE borrow_handover_photos ADD CONSTRAINT borrow_handover_photos_photo_t
 ALTER TABLE borrow_items ADD CONSTRAINT borrow_items_check CHECK (((returned_quantity >= 0) AND (returned_quantity <= quantity)));
 ALTER TABLE borrow_items ADD CONSTRAINT borrow_items_quantity_check CHECK ((quantity > 0));
 ALTER TABLE borrow_items ADD CONSTRAINT borrow_items_status_check CHECK (((status)::text = ANY ((ARRAY['Pending'::character varying, 'Issued'::character varying, 'Returned'::character varying, 'Damaged'::character varying, 'Lost'::character varying])::text[])));
-ALTER TABLE borrow_requests ADD CONSTRAINT borrow_requests_status_check CHECK (((status)::text = ANY ((ARRAY['Pending'::character varying, 'Approved'::character varying, 'Ready'::character varying, 'Borrowing'::character varying, 'Returned'::character varying, 'Overdue'::character varying, 'Rejected'::character varying, 'Cancelled'::character varying])::text[])));
+ALTER TABLE borrow_requests ADD CONSTRAINT borrow_requests_status_check CHECK (((status)::text = ANY ((ARRAY['Pending'::character varying, 'Approved'::character varying, 'Ready'::character varying, 'Borrowing'::character varying, 'Returned'::character varying, 'ClosedWithLoss'::character varying, 'Overdue'::character varying, 'Rejected'::character varying, 'Cancelled'::character varying])::text[])));
 ALTER TABLE borrow_return_slip_items ADD CONSTRAINT borrow_return_slip_items_quantity_check CHECK ((quantity >= 0));
 ALTER TABLE borrow_return_slips ADD CONSTRAINT borrow_return_slips_appointment_check CHECK ((((status)::text <> ALL ((ARRAY['Approved'::character varying, 'Completed'::character varying])::text[])) OR (appointment_date IS NOT NULL)));
 ALTER TABLE borrow_return_slips ADD CONSTRAINT borrow_return_slips_status_check CHECK (((status)::text = ANY ((ARRAY['Pending'::character varying, 'Approved'::character varying, 'Rejected'::character varying, 'Completed'::character varying, 'Cancelled'::character varying])::text[])));
@@ -13,7 +13,7 @@ ALTER TABLE class_students ADD CONSTRAINT class_students_status_check CHECK (((s
 ALTER TABLE classes ADD CONSTRAINT ck_classes_team_size CHECK ((((min_team_size IS NULL) OR (min_team_size >= 1)) AND ((max_team_size IS NULL) OR (max_team_size >= 1)) AND ((min_team_size IS NULL) OR (max_team_size IS NULL) OR (min_team_size <= max_team_size))));
 ALTER TABLE classes ADD CONSTRAINT classes_max_students_check CHECK ((max_students > 0));
 ALTER TABLE component_images ADD CONSTRAINT component_images_image_type_check CHECK (((image_type)::text = ANY ((ARRAY['Product'::character varying, 'Pinout'::character varying])::text[])));
-ALTER TABLE component_items ADD CONSTRAINT component_items_status_check CHECK (((status)::text = ANY ((ARRAY['Available'::character varying, 'Borrowed'::character varying, 'Lost'::character varying, 'Retired'::character varying])::text[])));
+ALTER TABLE component_items ADD CONSTRAINT component_items_status_check CHECK (((status)::text = ANY ((ARRAY['Available'::character varying, 'Borrowed'::character varying, 'Damaged'::character varying, 'Lost'::character varying, 'Retired'::character varying])::text[])));
 ALTER TABLE components ADD CONSTRAINT components_min_stock_check CHECK ((min_stock >= 0));
 ALTER TABLE components ADD CONSTRAINT components_tracking_type_check CHECK (((tracking_type)::text = ANY ((ARRAY['CONSUMABLE'::character varying, 'REUSABLE'::character varying, 'HIGH_VALUE'::character varying])::text[])));
 ALTER TABLE consumable_stocks ADD CONSTRAINT consumable_stocks_quantity_check CHECK ((quantity >= 0));
@@ -41,3 +41,5 @@ ALTER TABLE storage_cabinets ADD CONSTRAINT storage_cabinets_tracking_type_check
 ALTER TABLE team_members ADD CONSTRAINT team_members_status_check CHECK (((status)::text = ANY ((ARRAY['Pending'::character varying, 'Accepted'::character varying, 'Rejected'::character varying])::text[])));
 ALTER TABLE verification_codes ADD CONSTRAINT verification_codes_attempt_count_check CHECK ((attempt_count >= 0));
 ALTER TABLE verification_codes ADD CONSTRAINT verification_codes_purpose_check CHECK (((purpose)::text = ANY ((ARRAY['EmailVerification'::character varying, 'PasswordReset'::character varying])::text[])));
+ALTER TABLE stock_disposals ADD CONSTRAINT chk_stock_disposals_status CHECK (((status)::text = ANY ((ARRAY['Pending'::character varying, 'Completed'::character varying, 'Rejected'::character varying, 'Cancelled'::character varying])::text[])));
+ALTER TABLE stock_disposal_items ADD CONSTRAINT chk_stock_disposal_items_qty CHECK ((quantity > 0));

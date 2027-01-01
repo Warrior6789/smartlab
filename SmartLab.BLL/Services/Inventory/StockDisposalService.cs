@@ -217,6 +217,46 @@ public class StockDisposalService : IStockDisposalService
                 throw new ForbiddenException("Bạn không phụ trách phòng lab của phiếu xuất hủy này");
         }
 
+        var unitIds = disposal.Items
+            .Where(i => i.ItemId.HasValue)
+            .Select(i => i.ItemId!.Value)
+            .Distinct()
+            .ToList();
+        if (unitIds.Count > 0)
+        {
+            var borrowLinks = await _uow.Repository<IssueReport>().QueryNoTracking()
+                .Where(r => unitIds.Contains(r.ComponentItemId)
+                            && r.BorrowItemId != null
+                            && r.Status != IssueReportStatuses.Rejected)
+                .OrderByDescending(r => r.CreatedAt)
+                .Select(r => new
+                {
+                    r.ComponentItemId,
+                    BorrowRequestId = r.BorrowItem!.BorrowRequestId,
+                    BorrowRequestCode = r.BorrowItem.BorrowRequest.RequestCode,
+                    BorrowerName = r.BorrowItem.BorrowRequest.Requester.FullName,
+                    BorrowerCode = r.BorrowItem.BorrowRequest.Requester.StudentProfile != null
+                        ? r.BorrowItem.BorrowRequest.Requester.StudentProfile.StudentCode
+                        : null,
+                })
+                .ToListAsync(ct);
+
+            var linkByItem = new Dictionary<Guid, (Guid RequestId, string RequestCode, string BorrowerName, string? BorrowerCode)>();
+            foreach (var row in borrowLinks)
+                linkByItem.TryAdd(row.ComponentItemId, (row.BorrowRequestId, row.BorrowRequestCode, row.BorrowerName, row.BorrowerCode));
+
+            foreach (var item in disposal.Items)
+            {
+                if (item.ItemId.HasValue && linkByItem.TryGetValue(item.ItemId.Value, out var link))
+                {
+                    item.BorrowRequestId = link.RequestId;
+                    item.BorrowRequestCode = link.RequestCode;
+                    item.BorrowerName = link.BorrowerName;
+                    item.BorrowerCode = link.BorrowerCode;
+                }
+            }
+        }
+
         return disposal;
     }
 
@@ -479,10 +519,11 @@ public class StockDisposalService : IStockDisposalService
                         .SetProperty(x => x.UpdatedAt, now), ct);
                 if (updated > 0)
                 {
-                    var fromAuditRetire = await transactions.QueryNoTracking()
-                        .AnyAsync(t => t.ItemId == line.ItemId.Value
-                                       && t.Type == InventoryTransactionTypes.Retire
-                                       && t.AuditId != null, ct);
+                    var itemTxSum = await transactions.QueryNoTracking()
+                        .Where(t => t.ItemId == line.ItemId.Value)
+                        .SumAsync(t => (int?)t.QuantityChange, ct) ?? 0;
+                    var currentBalance = 1 + itemTxSum;
+                    var quantityChange = currentBalance > 0 ? -currentBalance : 0;
 
                     await transactions.AddAsync(new InventoryTransaction
                     {
@@ -490,7 +531,7 @@ public class StockDisposalService : IStockDisposalService
                         ComponentId = line.ComponentId,
                         CabinetId = line.CabinetId,
                         ItemId = line.ItemId.Value,
-                        QuantityChange = fromAuditRetire ? 0 : -1,
+                        QuantityChange = quantityChange,
                         Reason = reasonText,
                         CreatedBy = userId,
                         CreatedAt = now,
@@ -627,13 +668,23 @@ public class StockDisposalService : IStockDisposalService
                     if (updated == 0)
                         throw new ConflictException("Có thiết bị đã thay đổi trạng thái sau khi xuất hủy, không thể hủy phiếu");
 
+                    var disposalReasonPrefix = $"Xuất hủy ({disposal.DisposalCode}):";
+                    var originalChange = await transactions.QueryNoTracking()
+                        .Where(t => t.ItemId == line.ItemId.Value
+                                    && t.Type == InventoryTransactionTypes.Retire
+                                    && t.Reason != null
+                                    && t.Reason.StartsWith(disposalReasonPrefix))
+                        .OrderByDescending(t => t.CreatedAt)
+                        .Select(t => (int?)t.QuantityChange)
+                        .FirstOrDefaultAsync(ct) ?? (hasLostAudit ? 0 : -1);
+
                     await transactions.AddAsync(new InventoryTransaction
                     {
                         Type = InventoryTransactionTypes.Adjust,
                         ComponentId = line.ComponentId,
                         CabinetId = line.CabinetId,
                         ItemId = line.ItemId.Value,
-                        QuantityChange = hasLostAudit ? 0 : 1,
+                        QuantityChange = -originalChange,
                         Reason = reasonText,
                         CreatedBy = userId,
                         CreatedAt = now,

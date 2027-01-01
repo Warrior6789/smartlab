@@ -48,4 +48,11 @@ public class BorrowItemResponse
     public string? ReturnSlipCode { get; set; }
 
     public string? ReturnSlipStatus { get; set; }
+
+    /// <summary>Latest non-cancelled/non-rejected stock disposal referencing this unit (when Lost or Damaged).</summary>
+    public Guid? DisposalId { get; set; }
+
+    public string? DisposalCode { get; set; }
+
+    public string? DisposalStatus { get; set; }
 }

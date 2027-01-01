@@ -15,4 +15,7 @@ public class IssueReportQueryParams
 
     /// <summary>Only reports on units lent under a borrow request of this project.</summary>
     public Guid? ProjectId { get; set; }
+
+    public string? SortBy { get; set; }
+    public string? SortOrder { get; set; }
 }

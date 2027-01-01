@@ -209,11 +209,36 @@ public class ComponentItemService : IComponentItemService
         var backInStock = request.FromStatus == ComponentItemStatuses.Lost;
 
         var transactions = _uow.Repository<InventoryTransaction>();
+        Dictionary<Guid, int> balancesByItem = new();
+        if (backInStock)
+        {
+            balancesByItem = await transactions.QueryNoTracking()
+                .Where(t => t.ItemId != null && itemIds.Contains(t.ItemId.Value))
+                .GroupBy(t => t.ItemId!.Value)
+                .Select(g => new { ItemId = g.Key, Balance = g.Sum(t => t.QuantityChange) })
+                .ToDictionaryAsync(x => x.ItemId, x => x.Balance, ct);
+        }
+
         foreach (var itemId in itemIds)
         {
             if (backInStock)
             {
-                await transactions.AddAsync(NewMoveTransaction(request.ComponentId, toCabinetId, itemId, 1, reason, request.ReceiptId, userId, now), ct);
+                // Chỉ cộng +1 khi thiết bị thực sự đã bị trừ khỏi sổ kho trước đó (số dư hiện tại <= 0, vd mất qua kiểm kê hoặc mượn).
+                // Nếu mất qua Báo cáo sự cố (chưa trừ sổ kho, số dư = 1) thì đưa về kho không cộng thêm để tổng biến động = 0.
+                var currentBalance = balancesByItem.GetValueOrDefault(itemId, 0);
+                if (currentBalance <= 0)
+                {
+                    await transactions.AddAsync(NewMoveTransaction(request.ComponentId, toCabinetId, itemId, 1 - currentBalance, reason, request.ReceiptId, userId, now), ct);
+                }
+                else if (toCabinetId != request.FromCabinetId)
+                {
+                    await transactions.AddAsync(NewMoveTransaction(request.ComponentId, request.FromCabinetId, itemId, -1, reason, request.ReceiptId, userId, now), ct);
+                    await transactions.AddAsync(NewMoveTransaction(request.ComponentId, toCabinetId, itemId, 1, reason, request.ReceiptId, userId, now), ct);
+                }
+                else
+                {
+                    await transactions.AddAsync(NewMoveTransaction(request.ComponentId, toCabinetId, itemId, 0, reason, request.ReceiptId, userId, now), ct);
+                }
             }
             else if (toCabinetId != request.FromCabinetId)
             {
