@@ -57,12 +57,25 @@ public class ClassService : IClassService
             throw new BadRequestException("Môn học đang tạm khóa, không thể mở lớp mới.");
         var courseCode = course.CourseCode;
 
-        var semesterCode = await _uow.Repository<Semester>().QueryNoTracking()
+        var semester = await _uow.Repository<Semester>().QueryNoTracking()
             .Where(s => s.SemesterId == request.SemesterId)
-            .Select(s => s.SemesterCode)
+            .Select(s => new { s.SemesterCode, s.StartDate, s.EndDate, s.IsActive })
             .FirstOrDefaultAsync(ct);
-        if (semesterCode == null)
+        if (semester == null)
             throw new NotFoundException("Kỳ học", request.SemesterId);
+        if (!semester.IsActive)
+            throw new BadRequestException($"Học kỳ {semester.SemesterCode} đang bị khóa, không thể mở lớp mới.");
+
+        var todayVn = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(7));
+        if (semester.EndDate < todayVn)
+            throw new BadRequestException($"Học kỳ {semester.SemesterCode} đã kết thúc, không thể mở lớp mới.");
+
+        var earliestOpenDate = semester.StartDate.AddDays(-7);
+        if (todayVn < earliestOpenDate)
+            throw new BadRequestException(
+                $"Chỉ được mở lớp trong vòng 7 ngày trước khi học kỳ {semester.SemesterCode} bắt đầu (từ {earliestOpenDate:dd/MM/yyyy}).");
+
+        var semesterCode = semester.SemesterCode;
 
         var classCode = request.ClassCode?.Trim() ?? string.Empty;
         if (classCode.Length == 0)
