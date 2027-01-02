@@ -820,7 +820,17 @@ public class BorrowRequestService : IBorrowRequestService
 
         foreach (var line in issuedLines)
         {
-            if (line.Component.TrackingType != ComponentTrackingTypes.Consumable && line.ComponentItemId != null)
+            if (line.Component.TrackingType == ComponentTrackingTypes.Consumable)
+            {
+                // Vật tư tiêu hao không bắt buộc hoàn trả nên không đánh dấu thất lạc (tính như đã dùng hết).
+                line.ReturnedAt = now;
+                line.Status = BorrowItemStatuses.Returned;
+                line.ReturnedQuantity = 0;
+                line.ReturnCondition = null;
+                continue;
+            }
+
+            if (line.ComponentItemId != null)
             {
                 await _issueReports.ConfirmReturnIssueAsync(new ConfirmBorrowingReturnIssueCommand
                 {
