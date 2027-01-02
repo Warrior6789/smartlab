@@ -70,10 +70,16 @@ public class ClassService : IClassService
         if (semester.EndDate < todayVn)
             throw new BadRequestException($"Học kỳ {semester.SemesterCode} đã kết thúc, không thể mở lớp mới.");
 
-        var earliestOpenDate = semester.StartDate.AddDays(-7);
+        var openBeforeDays = Math.Max(0, await SmartLab.BLL.Services.Settings.SystemSettingValues.GetIntAsync(
+            _uow, SystemSettingKeys.ClassOpenDaysBeforeSemesterStart, ct) ?? 7);
+        var earliestOpenDate = semester.StartDate.AddDays(-openBeforeDays);
         if (todayVn < earliestOpenDate)
-            throw new BadRequestException(
-                $"Chỉ được mở lớp trong vòng 7 ngày trước khi học kỳ {semester.SemesterCode} bắt đầu (từ {earliestOpenDate:dd/MM/yyyy}).");
+        {
+            var msg = openBeforeDays == 0
+                ? $"Học kỳ {semester.SemesterCode} chưa bắt đầu, chỉ được mở lớp từ ngày {earliestOpenDate:dd/MM/yyyy}."
+                : $"Chỉ được mở lớp trong vòng {openBeforeDays} ngày trước khi học kỳ {semester.SemesterCode} bắt đầu (từ {earliestOpenDate:dd/MM/yyyy}).";
+            throw new BadRequestException(msg);
+        }
 
         var semesterCode = semester.SemesterCode;
 
